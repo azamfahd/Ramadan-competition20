@@ -168,7 +168,7 @@ jobs:
           path: dist/*
 
       - name: Publish GitHub Release
-        if: steps.signing.outputs.has_release_secrets == 'true' && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release))
+        if: steps.signing.outputs.has_release_secrets == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release))
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag_name }}

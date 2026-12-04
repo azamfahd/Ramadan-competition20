@@ -14,4 +14,8 @@
     <string name="delete">حذف</string>
     <string name="confirm">تأكيد</string>
     <string name="points_suffix">نقطة</string>
+    <string name="update_notification_channel">تحديثات التطبيق</string>
+    <string name="update_notification_title">يتوفر تحديث جديد</string>
+    <string name="update_notification_message">الإصدار %1$s جاهز. اضغط لتنزيله، ثم وافق على التثبيت من شاشة Android.</string>
+    <string name="update_notification_action">تنزيل التحديث</string>
 </resources>
