@@ -51,10 +51,15 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Prepare Debug Keystore from Repo
+      - name: Prepare Debug Keystore
         run: |
           if [ ! -f "${{ github.workspace }}/debug.keystore" ] && [ -f "${{ github.workspace }}/debug.keystore.base64" ]; then
             tr -d '\n\r ' < "${{ github.workspace }}/debug.keystore.base64" | base64 --decode > "${{ github.workspace }}/debug.keystore"
+          fi
+          if [ ! -s "${{ github.workspace }}/debug.keystore" ]; then
+            keytool -genkeypair -v -keystore "${{ github.workspace }}/debug.keystore" \
+              -storepass android -keypass android -alias androiddebugkey -keyalg RSA \
+              -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
 
       - name: Detect Release Signing Secrets
@@ -68,7 +73,7 @@ jobs:
             echo "has_release_secrets=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_release_secrets=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Release signing secrets not configured yet. Building consistently-signed APK using repository debug.keystore.base64 until RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD are added."
+            echo "::notice::Release signing secrets are not configured. A temporary debug APK will be built for testing only; no GitHub Release will be published."
           fi
 
       - name: Decode Fixed Release Keystore
@@ -96,7 +101,7 @@ jobs:
           echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Run Unit & Robolectric Tests
-        run: ./gradlew :app:testDebugUnitTest --offline --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
 
       - name: Build Signed Release APK & AAB
         if: steps.signing.outputs.has_release_secrets == 'true'
@@ -104,12 +109,13 @@ jobs:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.ANDROID_KEY_ALIAS }}
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
           ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon
 
-      - name: Build Signed APK (Fixed Repo Keystore Fallback)
+      - name: Build Debug APK (No Release Keys)
         if: steps.signing.outputs.has_release_secrets != 'true'
         env:
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
@@ -157,6 +163,7 @@ jobs:
           path: dist/*
 
       - name: Publish GitHub Release
+        if: steps.signing.outputs.has_release_secrets == 'true' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag_name }}
