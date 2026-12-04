@@ -1,0 +1,98 @@
+package com.example.presentation.screens.session
+
+import com.example.domain.model.Axis
+import com.example.domain.model.Contestant
+import com.example.domain.model.Day
+import com.example.domain.model.Question
+import com.example.domain.model.Section
+import com.example.domain.model.Team
+
+enum class S1Step { PICK_AXIS, ANSWER_TEAM_A, ANSWER_TEAM_B, DONE }
+enum class S2Step { PICK_CONTESTANT, PICK_QUESTION, DONE }
+enum class S3Step { ANSWER_TEAM_A, ANSWER_TEAM_B, DONE }
+enum class S5Team { TEAM_A, TEAM_B, DONE }
+
+data class Section1State(
+    val axes: List<Axis> = emptyList(),
+    val selectedAxisId: Int? = null,
+    val axisQuestionCounts: Map<Int, Int> = emptyMap(),
+    val teamAQuestion: Question? = null,
+    val teamBQuestion: Question? = null,
+    val teamA: Team? = null,
+    val teamB: Team? = null,
+    val teamAContestants: List<Contestant> = emptyList(),
+    val teamBContestants: List<Contestant> = emptyList(),
+    val answeredContestantIds: Set<Int> = emptySet(),
+    val step: S1Step = S1Step.PICK_AXIS,
+    val error: String? = null
+)
+
+data class Section2State(
+    val allContestants: List<Contestant> = emptyList(),
+    val remaining: List<Contestant> = emptyList(),
+    val answeredIds: Set<Int> = emptySet(),
+    val currentContestant: Contestant? = null,
+    val availableQuestions: List<Question> = emptyList(),
+    val selectedQuestion: Question? = null,
+    val step: S2Step = S2Step.PICK_CONTESTANT
+)
+
+data class Section3State(
+    val teamAQuestion: Question? = null,
+    val teamBQuestion: Question? = null,
+    val teamAAnswered: Boolean = false,
+    val teamBAnswered: Boolean = false,
+    val step: S3Step = S3Step.ANSWER_TEAM_A,
+    val teamA: Team? = null,
+    val teamB: Team? = null
+)
+
+data class Section4State(
+    val questions: List<Question> = emptyList(),
+    val selectedQuestion: Question? = null,
+    val selectedTeam: Team? = null,
+    val teams: List<Team> = emptyList(),
+    val isSubmitted: Boolean = false
+)
+
+data class Section5State(
+    val statements: List<Question> = emptyList(),
+    val teamA: Team? = null,
+    val teamB: Team? = null,
+    val teamAAnswers: Map<Int, Boolean> = emptyMap(),
+    val teamBAnswers: Map<Int, Boolean> = emptyMap(),
+    val currentTeam: S5Team = S5Team.TEAM_A
+)
+
+data class Section6State(
+    val question: Question? = null,
+    val teamA: Team? = null,
+    val teamB: Team? = null,
+    val firstTeam: Team? = null,
+    val firstCorrect: Boolean? = null,
+    val secondCorrect: Boolean? = null,
+    val isSubmitted: Boolean = false
+)
+
+data class WizardState(
+    val dayId: Int,
+    val currentSection: Int = 1,
+    val day: Day? = null,
+    val sections: List<Section> = emptyList(),
+    val teams: List<Team> = emptyList(),
+    val section1: Section1State = Section1State(),
+    val section2: Section2State = Section2State(),
+    val section3: Section3State = Section3State(),
+    val section4: Section4State = Section4State(),
+    val section5: Section5State = Section5State(),
+    val section6: Section6State = Section6State(),
+    val hasAnswersToUndo: Boolean = false,
+    val isLoading: Boolean = true,
+    val isBusy: Boolean = false,
+    val totalSections: Int = 9
+)
+
+sealed interface WizardEvent {
+    data class Error(val message: String) : WizardEvent
+    data class Info(val message: String) : WizardEvent
+}

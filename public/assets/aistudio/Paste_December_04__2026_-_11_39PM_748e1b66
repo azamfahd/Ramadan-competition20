@@ -1,0 +1,1728 @@
+🎯 المرحلة 5 — شاشة الأيام + Wizard الجلسة + الفقرات 1 و2
+
+📋 ملخص المرحلة
+
+هذه المرحلة تبني قلب التطبيق التشغيلي. ستنجز:
+
+· شاشة الأيام الثلاثين مع حالة كل يوم.
+· Wizard الجلسة مع شريط تقدم (1/9 → 9/9).
+· الفقرة 1 كاملة: اختيار محور → توزيع سؤالين على الفريقين → تسجيل إجابات كل متسابق.
+· الفقرة 2 كاملة: اختيار متسابق (بدون تكرار) → اختيار سؤال → تسجيل إجابة.
+· زر تراجع عن آخر إجابة (يعكس المعاملات المرتبطة).
+· شاشة ملخص اليوم + زر "إنهاء اليوم".
+· Fقرات 3-9 كـ Placeholders مع زر "تخطي" للانتقال.
+
+---
+
+✅ Pre-Check
+
+· تأكد من وجود SessionAnswerEntity (بنية أساسية).
+· تأكد أن ScoreTransactionDao يحتوي على observeDayTransactions وinsert.
+· تأكد أن ScoreEngine وScoreRepository جاهزان (المرحلة 2).
+
+---
+
+🗂️ 1. Migration 2 → 3
+
+📄 data/local/db/Migrations.kt
+
+أضف هذا الكائن (وابقِ الكائنات السابقة):
+
+```kotlin
+package com.ramadan.quiz.data.local.db
+
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+object Migrations {
+
+    // ... الترحيلات السابقة
+
+    val MIGRATION_2_3 = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE days ADD COLUMN current_section INTEGER NOT NULL DEFAULT 1")
+            db.execSQL("ALTER TABLE days ADD COLUMN session_axis_id INTEGER DEFAULT NULL")
+        }
+    }
+
+    val ALL = arrayOf(
+        MIGRATION_1_2,   // الموجود من المرحلة السابقة
+        MIGRATION_2_3
+    )
+}
+```
+
+📄 data/local/entity/DayEntity.kt (تحديث)
+
+```kotlin
+package com.ramadan.quiz.data.local.entity
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+
+@Entity(tableName = "days")
+data class DayEntity(
+    @PrimaryKey val id: Int,
+    val date: String? = null,
+    val status: String = "PENDING",
+    @ColumnInfo(name = "current_section", defaultValue = "1") val currentSection: Int = 1,
+    @ColumnInfo(name = "session_axis_id") val sessionAxisId: Int? = null
+)
+```
+
+📄 data/local/entity/SessionAnswerEntity.kt (تأكيد)
+
+```kotlin
+package com.ramadan.quiz.data.local.entity
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+@Entity(
+    tableName = "session_answers",
+    foreignKeys = [
+        ForeignKey(DayEntity::class, ["id"], ["day_id"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(QuestionEntity::class, ["id"], ["question_id"], onDelete = ForeignKey.CASCADE)
+    ],
+    indices = [Index("day_id"), Index("section_id"), Index("question_id"),
+               Index("contestant_id"), Index("team_id")]
+)
+data class SessionAnswerEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "day_id") val dayId: Int,
+    @ColumnInfo(name = "section_id") val sectionId: Int,
+    @ColumnInfo(name = "question_id") val questionId: Int,
+    @ColumnInfo(name = "contestant_id") val contestantId: Int?,
+    @ColumnInfo(name = "team_id") val teamId: Int?,
+    @ColumnInfo(name = "submitted_text") val submittedText: String? = null,
+    @ColumnInfo(name = "is_correct") val isCorrect: Boolean? = null,
+    @ColumnInfo(name = "points_awarded", defaultValue = "0") val pointsAwarded: Int = 0,
+    @ColumnInfo(name = "timestamp") val timestamp: Long = System.currentTimeMillis()
+)
+```
+
+---
+
+🗂️ 2. DAOs
+
+📄 data/local/dao/DayDao.kt (تحديث)
+
+```kotlin
+package com.ramadan.quiz.data.local.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import com.ramadan.quiz.data.local.entity.DayEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface DayDao {
+
+    @Query("SELECT * FROM days ORDER BY id ASC")
+    fun observeAll(): Flow<List<DayEntity>>
+
+    @Query("SELECT * FROM days WHERE id = :id")
+    fun observeById(id: Int): Flow<DayEntity?>
+
+    @Query("SELECT * FROM days WHERE id = :id")
+    suspend fun getById(id: Int): DayEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(day: DayEntity)
+
+    @Query("UPDATE days SET status = :status WHERE id = :dayId")
+    suspend fun updateStatus(dayId: Int, status: String)
+
+    @Query("UPDATE days SET current_section = :section WHERE id = :dayId")
+    suspend fun updateCurrentSection(dayId: Int, section: Int)
+
+    @Query("UPDATE days SET session_axis_id = :axisId WHERE id = :dayId")
+    suspend fun updateSessionAxis(dayId: Int, axisId: Int?)
+}
+```
+
+📄 data/local/dao/SessionAnswerDao.kt
+
+```kotlin
+package com.ramadan.quiz.data.local.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+import com.ramadan.quiz.data.local.entity.SessionAnswerEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SessionAnswerDao {
+
+    @Insert
+    suspend fun insert(entity: SessionAnswerEntity): Long
+
+    @Query("SELECT * FROM session_answers WHERE day_id = :dayId ORDER BY timestamp ASC")
+    fun observeByDay(dayId: Int): Flow<List<SessionAnswerEntity>>
+
+    @Query("SELECT * FROM session_answers WHERE day_id = :dayId AND section_id = :sectionId")
+    suspend fun getByDayAndSection(dayId: Int, sectionId: Int): List<SessionAnswerEntity>
+
+    @Query("""
+        SELECT * FROM session_answers
+        WHERE day_id = :dayId
+        ORDER BY timestamp DESC LIMIT 1
+    """)
+    suspend fun getLastForDay(dayId: Int): SessionAnswerEntity?
+
+    @Query("SELECT * FROM session_answers WHERE day_id = :dayId")
+    suspend fun getByDay(dayId: Int): List<SessionAnswerEntity>
+
+    @Query("DELETE FROM session_answers WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("SELECT DISTINCT contestant_id FROM session_answers WHERE day_id = :dayId AND section_id = 2 AND contestant_id IS NOT NULL")
+    suspend fun getAnsweredContestantsInSection2(dayId: Int): List<Int>
+
+    @Query("SELECT COUNT(*) FROM session_answers WHERE day_id = :dayId AND section_id = :sectionId AND contestant_id IS NOT NULL")
+    suspend fun countContestantsInSection(dayId: Int, sectionId: Int): Int
+}
+```
+
+📄 data/local/dao/ScoreTransactionDao.kt — إضافة:
+
+```kotlin
+@Query("SELECT * FROM score_transactions WHERE related_answer_id = :answerId")
+suspend fun getByRelatedAnswerId(answerId: Long): List<ScoreTransactionEntity>
+```
+
+📄 data/local/db/AppDatabase.kt — تأكد من:
+
+· version = 3
+· .addMigrations(*Migrations.ALL)
+· وجود dayDao() وsessionAnswerDao()
+
+---
+
+🗂️ 3. Mappers
+
+📄 data/mapper/DayMapper.kt
+
+```kotlin
+package com.ramadan.quiz.data.mapper
+
+import com.ramadan.quiz.data.local.entity.DayEntity
+import com.ramadan.quiz.domain.model.Day
+import com.ramadan.quiz.domain.model.DayStatus
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class DayMapper @Inject constructor() {
+    fun toDomain(e: DayEntity) = Day(
+        id = e.id,
+        date = e.date,
+        status = DayStatus.valueOf(e.status),
+        currentSection = e.currentSection,
+        sessionAxisId = e.sessionAxisId
+    )
+    fun toEntity(d: Day) = DayEntity(
+        id = d.id, date = d.date, status = d.status.name,
+        currentSection = d.currentSection, sessionAxisId = d.sessionAxisId
+    )
+}
+```
+
+📄 data/mapper/SessionAnswerMapper.kt
+
+```kotlin
+package com.ramadan.quiz.data.mapper
+
+import com.ramadan.quiz.data.local.entity.SessionAnswerEntity
+import com.ramadan.quiz.domain.model.SessionAnswer
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class SessionAnswerMapper @Inject constructor() {
+    fun toDomain(e: SessionAnswerEntity) = SessionAnswer(
+        id = e.id, dayId = e.dayId, sectionId = e.sectionId,
+        questionId = e.questionId, contestantId = e.contestantId, teamId = e.teamId,
+        submittedText = e.submittedText, isCorrect = e.isCorrect,
+        pointsAwarded = e.pointsAwarded, timestamp = e.timestamp
+    )
+    fun toEntity(d: SessionAnswer) = SessionAnswerEntity(
+        id = d.id, dayId = d.dayId, sectionId = d.sectionId,
+        questionId = d.questionId, contestantId = d.contestantId, teamId = d.teamId,
+        submittedText = d.submittedText, isCorrect = d.isCorrect,
+        pointsAwarded = d.pointsAwarded, timestamp = d.timestamp
+    )
+}
+```
+
+📄 domain/model/Day.kt (تحديث)
+
+```kotlin
+package com.ramadan.quiz.domain.model
+
+data class Day(
+    val id: Int,
+    val date: String? = null,
+    val status: DayStatus = DayStatus.PENDING,
+    val currentSection: Int = 1,
+    val sessionAxisId: Int? = null
+)
+```
+
+📄 domain/model/SessionAnswer.kt
+
+```kotlin
+package com.ramadan.quiz.domain.model
+
+data class SessionAnswer(
+    val id: Long = 0,
+    val dayId: Int,
+    val sectionId: Int,
+    val questionId: Int,
+    val contestantId: Int?,
+    val teamId: Int?,
+    val submittedText: String? = null,
+    val isCorrect: Boolean? = null,
+    val pointsAwarded: Int = 0,
+    val timestamp: Long = System.currentTimeMillis()
+)
+```
+
+---
+
+🗂️ 4. Repositories + UseCases
+
+📄 domain/repository/DayRepository.kt
+
+```kotlin
+package com.ramadan.quiz.domain.repository
+
+import com.ramadan.quiz.domain.model.Day
+import kotlinx.coroutines.flow.Flow
+
+interface DayRepository {
+    fun observeDays(): Flow<List<Day>>
+    fun observeDay(id: Int): Flow<Day?>
+    suspend fun getDay(id: Int): Day?
+    suspend fun startDay(dayId: Int)
+    suspend fun finishDay(dayId: Int)
+    suspend fun updateCurrentSection(dayId: Int, section: Int)
+    suspend fun updateSessionAxis(dayId: Int, axisId: Int?)
+}
+```
+
+📄 domain/repository/SessionRepository.kt
+
+```kotlin
+package com.ramadan.quiz.domain.repository
+
+import com.ramadan.quiz.domain.model.SessionAnswer
+import kotlinx.coroutines.flow.Flow
+
+interface SessionRepository {
+    fun observeAnswersByDay(dayId: Int): Flow<List<SessionAnswer>>
+    suspend fun getLastAnswer(dayId: Int): SessionAnswer?
+    suspend fun getAnsweredContestantsInSection2(dayId: Int): Set<Int>
+}
+```
+
+📄 data/repository/DayRepositoryImpl.kt
+
+```kotlin
+package com.ramadan.quiz.data.repository
+
+import com.ramadan.quiz.data.local.dao.DayDao
+import com.ramadan.quiz.data.mapper.DayMapper
+import com.ramadan.quiz.domain.model.Day
+import com.ramadan.quiz.domain.model.DayStatus
+import com.ramadan.quiz.domain.repository.DayRepository
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class DayRepositoryImpl @Inject constructor(
+    private val dao: DayDao,
+    private val mapper: DayMapper
+) : DayRepository {
+    override fun observeDays() = dao.observeAll().map { l -> l.map(mapper::toDomain) }
+    override fun observeDay(id: Int) = dao.observeById(id).map { it?.let(mapper::toDomain) }
+    override suspend fun getDay(id: Int) = dao.getById(id)?.let(mapper::toDomain)
+    override suspend fun startDay(dayId: Int) = dao.updateStatus(dayId, DayStatus.IN_PROGRESS.name)
+    override suspend fun finishDay(dayId: Int) = dao.updateStatus(dayId, DayStatus.FINISHED.name)
+    override suspend fun updateCurrentSection(dayId: Int, section: Int) =
+        dao.updateCurrentSection(dayId, section)
+    override suspend fun updateSessionAxis(dayId: Int, axisId: Int?) =
+        dao.updateSessionAxis(dayId, axisId)
+}
+```
+
+📄 data/repository/SessionRepositoryImpl.kt
+
+```kotlin
+package com.ramadan.quiz.data.repository
+
+import com.ramadan.quiz.data.local.dao.SessionAnswerDao
+import com.ramadan.quiz.data.mapper.SessionAnswerMapper
+import com.ramadan.quiz.domain.model.SessionAnswer
+import com.ramadan.quiz.domain.repository.SessionRepository
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class SessionRepositoryImpl @Inject constructor(
+    private val dao: SessionAnswerDao,
+    private val mapper: SessionAnswerMapper
+) : SessionRepository {
+    override fun observeAnswersByDay(dayId: Int): Flow<List<SessionAnswer>> =
+        dao.observeByDay(dayId).map { l -> l.map(mapper::toDomain) }
+    override suspend fun getLastAnswer(dayId: Int) =
+        dao.getLastForDay(dayId)?.let(mapper::toDomain)
+    override suspend fun getAnsweredContestantsInSection2(dayId: Int): Set<Int> =
+        dao.getAnsweredContestantsInSection2(dayId).toSet()
+}
+```
+
+📄 domain/usecase/day/GetDaysUseCase.kt
+
+```kotlin
+package com.ramadan.quiz.domain.usecase.day
+
+import com.ramadan.quiz.domain.model.Day
+import com.ramadan.quiz.domain.repository.DayRepository
+import kotlinx.coroutines.flow.Flow
+import javax.inject.Inject
+
+class GetDaysUseCase @Inject constructor(private val repo: DayRepository) {
+    operator fun invoke(): Flow<List<Day>> = repo.observeDays()
+}
+```
+
+📄 domain/usecase/day/GetDayUseCase.kt
+
+```kotlin
+package com.ramadan.quiz.domain.usecase.day
+
+import com.ramadan.quiz.domain.model.Day
+import com.ramadan.quiz.domain.repository.DayRepository
+import kotlinx.coroutines.flow.Flow
+import javax.inject.Inject
+
+class GetDayUseCase @Inject constructor(private val repo: DayRepository) {
+    operator fun invoke(id: Int): Flow<Day?> = repo.observeDay(id)
+}
+```
+
+📄 domain/usecase/day/StartDayUseCase.kt
+
+```kotlin
+package com.ramadan.quiz.domain.usecase.day
+
+import com.ramadan.quiz.domain.model.DayStatus
+import com.ramadan.quiz.domain.repository.DayRepository
+import javax.inject.Inject
+
+class StartDayUseCase @Inject constructor(private val repo: DayRepository) {
+    suspend operator fun invoke(dayId: Int): Result<Unit> = runCatching {
+        val day = repo.getDay(dayId) ?: error("اليوم غير موجود")
+        require(day.status != DayStatus.FINISHED) { "هذا اليوم منتهٍ" }
+        if (day.status == DayStatus.PENDING) {
+            repo.startDay(dayId)
+            repo.updateCurrentSection(dayId, 1)
+        }
+    }
+}
+```
+
+📄 domain/usecase/day/FinishDayUseCase.kt
+
+```kotlin
+package com.ramadan.quiz.domain.usecase.day
+
+import com.ramadan.quiz.domain.repository.DayRepository
+import javax.inject.Inject
+
+class FinishDayUseCase @Inject constructor(private val repo: DayRepository) {
+    suspend operator fun invoke(dayId: Int): Result<Unit> = runCatching {
+        repo.finishDay(dayId)
+    }
+}
+```
+
+📄 domain/usecase/session/SubmitAnswerUseCase.kt ⭐
+
+```kotlin
+package com.ramadan.quiz.domain.usecase.session
+
+import androidx.room.withTransaction
+import com.ramadan.quiz.data.local.dao.SessionAnswerDao
+import com.ramadan.quiz.data.local.db.AppDatabase
+import com.ramadan.quiz.data.local.entity.SessionAnswerEntity
+import com.ramadan.quiz.domain.model.ScoreEvent
+import com.ramadan.quiz.domain.model.ScoreResult
+import com.ramadan.quiz.domain.scoring.ScoreEngine
+import com.ramadan.quiz.domain.scoring.ScoringRules
+import javax.inject.Inject
+
+class SubmitAnswerUseCase @Inject constructor(
+    private val db: AppDatabase,
+    private val sessionDao: SessionAnswerDao,
+    private val engine: ScoreEngine
+) {
+
+    /**
+     * يسجّل إجابة متسابق (فقرات 1-2) بشكل ذري:
+     * 1. يُدرج session_answer
+     * 2. يطبّق نقاط عبر ScoreEngine
+     * 3. كل شيء داخل معاملة واحدة
+     */
+    suspend operator fun invoke(
+        dayId: Int,
+        sectionId: Int,
+        questionId: Int,
+        contestantId: Int?,
+        teamId: Int?,
+        isCorrect: Boolean
+    ): Result<Long> = runCatching {
+        db.withTransaction {
+            val (correctPts, wrongPts) = pointsForSection(sectionId)
+
+            val answerId = sessionDao.insert(
+                SessionAnswerEntity(
+                    dayId = dayId,
+                    sectionId = sectionId,
+                    questionId = questionId,
+                    contestantId = contestantId,
+                    teamId = teamId,
+                    isCorrect = isCorrect,
+                    pointsAwarded = if (isCorrect) correctPts else wrongPts
+                )
+            )
+
+            val event = if (isCorrect) {
+                ScoreEvent.CorrectAnswer(
+                    dayId = dayId, sectionId = sectionId, questionId = questionId,
+                    contestantId = contestantId, teamId = teamId,
+                    points = correctPts,
+                    reason = "إجابة صحيحة - فقرة $sectionId",
+                    relatedAnswerId = answerId
+                )
+            } else {
+                ScoreEvent.WrongAnswer(
+                    dayId = dayId, sectionId = sectionId, questionId = questionId,
+                    contestantId = contestantId, teamId = teamId,
+                    penalty = wrongPts,
+                    reason = "إجابة خاطئة - فقرة $sectionId",
+                    relatedAnswerId = answerId
+                )
+            }
+
+            when (val r = engine.apply(event)) {
+                is ScoreResult.Failure -> error(r.message)
+                is ScoreResult.Success -> answerId
+            }
+        }
+    }
+
+    private fun pointsForSection(sectionId: Int): Pair<Int, Int> = when (sectionId) {
+        1 -> ScoringRules.S1_CORRECT_CONTESTANT to ScoringRules.S1_WRONG_CONTESTANT
+        2 -> ScoringRules.S2_CORRECT_CONTESTANT to ScoringRules.S2_WRONG_CONTESTANT
+        else -> 1 to -1
+    }
+}
+```
+
+📄 domain/usecase/session/UndoLastAnswerUseCase.kt ⭐
+
+```kotlin
+package com.ramadan.quiz.domain.usecase.session
+
+import androidx.room.withTransaction
+import com.ramadan.quiz.data.local.dao.ScoreTransactionDao
+import com.ramadan.quiz.data.local.dao.SessionAnswerDao
+import com.ramadan.quiz.data.local.db.AppDatabase
+import com.ramadan.quiz.domain.model.ScoreResult
+import com.ramadan.quiz.domain.scoring.ScoreEngine
+import javax.inject.Inject
+
+class UndoLastAnswerUseCase @Inject constructor(
+    private val db: AppDatabase,
+    private val sessionDao: SessionAnswerDao,
+    private val transactionDao: ScoreTransactionDao,
+    private val engine: ScoreEngine
+) {
+    suspend operator fun invoke(dayId: Int): Result<Long> = runCatching {
+        db.withTransaction {
+            val last = sessionDao.getLastForDay(dayId)
+                ?: error("لا توجد إجابات للتراجع عنها")
+
+            val transactions = transactionDao.getByRelatedAnswerId(last.id)
+            transactions.forEach { tx ->
+                when (val r = engine.reverse(tx.id, "تراجع عن إجابة")) {
+                    is ScoreResult.Failure -> error(r.message)
+                    else -> Unit
+                }
+            }
+
+            sessionDao.deleteById(last.id)
+            last.sectionId.toLong()
+        }
+    }
+}
+```
+
+📄 domain/usecase/session/GetAnswersForDayUseCase.kt
+
+```kotlin
+package com.ramadan.quiz.domain.usecase.session
+
+import com.ramadan.quiz.domain.model.SessionAnswer
+import com.ramadan.quiz.domain.repository.SessionRepository
+import kotlinx.coroutines.flow.Flow
+import javax.inject.Inject
+
+class GetAnswersForDayUseCase @Inject constructor(private val repo: SessionRepository) {
+    operator fun invoke(dayId: Int): Flow<List<SessionAnswer>> = repo.observeAnswersByDay(dayId)
+}
+```
+
+---
+
+🗂️ 5. DI — تحديث RepositoryModule
+
+```kotlin
+// أضف داخل RepositoryModule
+@Binds @Singleton
+abstract fun bindDayRepository(impl: DayRepositoryImpl): DayRepository
+
+@Binds @Singleton
+abstract fun bindSessionRepository(impl: SessionRepositoryImpl): SessionRepository
+```
+
+---
+
+🗂️ 6. SessionWizardViewModel (القلب) ⭐⭐⭐
+
+📄 presentation/screens/session/SessionWizardViewModel.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.session
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.ramadan.quiz.domain.model.*
+import com.ramadan.quiz.domain.usecase.axis.GetAxesUseCase
+import com.ramadan.quiz.domain.usecase.contestant.GetContestantsUseCase
+import com.ramadan.quiz.domain.usecase.day.GetDayUseCase
+import com.ramadan.quiz.domain.usecase.day.StartDayUseCase
+import com.ramadan.quiz.domain.usecase.question.GetQuestionsUseCase
+import com.ramadan.quiz.domain.usecase.session.SubmitAnswerUseCase
+import com.ramadan.quiz.domain.usecase.session.UndoLastAnswerUseCase
+import com.ramadan.quiz.domain.usecase.team.GetTeamsUseCase
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+// ==== State ====
+data class WizardState(
+    val dayId: Int,
+    val currentSection: Int = 1,
+    val day: Day? = null,
+    val teams: List<Team> = emptyList(),
+    val section1: Section1State = Section1State(),
+    val section2: Section2State = Section2State(),
+    val isLoading: Boolean = true,
+    val isBusy: Boolean = false,
+    val totalSections: Int = 9
+)
+
+data class Section1State(
+    val axes: List<Axis> = emptyList(),
+    val selectedAxisId: Int? = null,
+    val questions: List<Question> = emptyList(),
+    val teamAQuestion: Question? = null,
+    val teamBQuestion: Question? = null,
+    val teamA: Team? = null,
+    val teamB: Team? = null,
+    val teamAContestants: List<Contestant> = emptyList(),
+    val teamBContestants: List<Contestant> = emptyList(),
+    val answeredContestantIds: Set<Int> = emptySet(),
+    val step: S1Step = S1Step.PICK_AXIS,
+    val error: String? = null
+)
+
+enum class S1Step { PICK_AXIS, ANSWER_TEAM_A, ANSWER_TEAM_B, DONE }
+
+data class Section2State(
+    val allContestants: List<Contestant> = emptyList(),
+    val remaining: List<Contestant> = emptyList(),
+    val answeredIds: Set<Int> = emptySet(),
+    val currentContestant: Contestant? = null,
+    val availableQuestions: List<Question> = emptyList(),
+    val selectedQuestion: Question? = null,
+    val step: S2Step = S2Step.PICK_CONTESTANT
+)
+
+enum class S2Step { PICK_CONTESTANT, PICK_QUESTION, DONE }
+
+sealed interface WizardEvent {
+    data class Error(val message: String) : WizardEvent
+    data class Info(val message: String) : WizardEvent
+}
+
+// ==== ViewModel ====
+@HiltViewModel
+class SessionWizardViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
+    getDay: GetDayUseCase,
+    private val startDay: StartDayUseCase,
+    private val getTeams: GetTeamsUseCase,
+    getContestants: GetContestantsUseCase,
+    getAxes: GetAxesUseCase,
+    getQuestions: GetQuestionsUseCase,
+    private val submitAnswer: SubmitAnswerUseCase,
+    private val undoLast: UndoLastAnswerUseCase
+) : ViewModel() {
+
+    private val dayId: Int = checkNotNull(savedStateHandle["dayId"])
+
+    private val _state = MutableStateFlow(WizardState(dayId = dayId))
+    val state = _state.asStateFlow()
+
+    private val _events = Channel<WizardEvent>()
+    val events = _events.receiveAsFlow()
+
+    init {
+        viewModelScope.launch { startDay(dayId) }
+        // متابعة اليوم
+        viewModelScope.launch {
+            getDay(dayId).collect { d ->
+                _state.update { it.copy(day = d, currentSection = d?.currentSection ?: 1) }
+            }
+        }
+        // الفرق
+        viewModelScope.launch {
+            getTeams().collect { teams ->
+                _state.update { it.copy(teams = teams) }
+            }
+        }
+        // المحاور
+        viewModelScope.launch {
+            getAxes().collect { axes ->
+                _state.update { it.copy(section1 = it.section1.copy(axes = axes)) }
+            }
+        }
+        // تحديث قسم 1 بناءً على الفرق
+        viewModelScope.launch {
+            val teams = getTeams().first()
+            if (teams.size >= 2) {
+                val a = teams[0]; val b = teams[1]
+                val ca = getContestants(a.id).first()
+                val cb = getContestants(b.id).first()
+                _state.update {
+                    it.copy(section1 = it.section1.copy(
+                        teamA = a, teamB = b,
+                        teamAContestants = ca, teamBContestants = cb
+                    ))
+                }
+            }
+        }
+        // متسابقو القسم 2
+        viewModelScope.launch {
+            val teams = getTeams().first()
+            val all = mutableListOf<Contestant>()
+            teams.forEach { t -> all += getContestants(t.id).first() }
+            val sorted = all.sortedBy { it.displayNumber }
+            _state.update {
+                it.copy(
+                    section2 = it.section2.copy(allContestants = sorted, remaining = sorted),
+                    isLoading = false
+                )
+            }
+        }
+        // أسئلة القسم 2 (كل الأسئلة للاختيار)
+        viewModelScope.launch {
+            getQuestions().collect { qs ->
+                _state.update {
+                    it.copy(section2 = it.section2.copy(availableQuestions = qs))
+                }
+            }
+        }
+    }
+
+    // ============ Section 1 ============
+    fun selectAxis(axisId: Int) {
+        viewModelScope.launch {
+            val questions = getQuestions(1).first().filter { it.axisId == axisId }
+            if (questions.size < 2) {
+                _state.update { it.copy(section1 = it.section1.copy(
+                    error = "يجب أن يحتوي هذا المحور على سؤالين على الأقل"
+                )) }
+                return@launch
+            }
+            val s1 = _state.value.section1
+            _state.update { it.copy(section1 = s1.copy(
+                selectedAxisId = axisId,
+                questions = questions,
+                teamAQuestion = questions[0],
+                teamBQuestion = questions[1],
+                step = S1Step.ANSWER_TEAM_A,
+                answeredContestantIds = emptySet(),
+                error = null
+            )) }
+        }
+    }
+
+    fun submitSection1Answer(contestant: Contestant, teamId: Int, questionId: Int, isCorrect: Boolean) {
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true) }
+            submitAnswer(dayId, 1, questionId, contestant.id, teamId, isCorrect)
+                .onSuccess {
+                    _state.update {
+                        it.copy(
+                            isBusy = false,
+                            section1 = it.section1.copy(
+                                answeredContestantIds = it.section1.answeredContestantIds + contestant.id
+                            )
+                        )
+                    }
+                }
+                .onFailure { e ->
+                    _state.update { it.copy(isBusy = false) }
+                    _events.send(WizardEvent.Error(e.message ?: "فشل التسجيل"))
+                }
+        }
+    }
+
+    fun nextAfterTeamA() {
+        val s1 = _state.value.section1
+        val allAnswered = s1.teamAContestants.all { it.id in s1.answeredContestantIds }
+        if (!allAnswered) {
+            _events.trySend(WizardEvent.Error("يجب تسجيل إجابة كل متسابق في الفريق الأول"))
+            return
+        }
+        _state.update { it.copy(section1 = it.section1.copy(step = S1Step.ANSWER_TEAM_B)) }
+    }
+
+    fun nextAfterTeamB() {
+        val s1 = _state.value.section1
+        val allAnswered = s1.teamBContestants.all { it.id in s1.answeredContestantIds }
+        if (!allAnswered) {
+            _events.trySend(WizardEvent.Error("يجب تسجيل إجابة كل متسابق في الفريق الثاني"))
+            return
+        }
+        advanceToSection(2)
+    }
+
+    // ============ Section 2 ============
+    fun pickSection2Contestant(contestant: Contestant) {
+        _state.update { it.copy(section2 = it.section2.copy(
+            currentContestant = contestant,
+            selectedQuestion = null,
+            step = S2Step.PICK_QUESTION
+        )) }
+    }
+
+    fun pickSection2Question(question: Question) {
+        _state.update { it.copy(section2 = it.section2.copy(
+            selectedQuestion = question
+        )) }
+    }
+
+    fun submitSection2Answer(isCorrect: Boolean) {
+        val s2 = _state.value.section2
+        val c = s2.currentContestant ?: return
+        val q = s2.selectedQuestion ?: run {
+            _events.trySend(WizardEvent.Error("اختر سؤالًا أولًا"))
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true) }
+            submitAnswer(dayId, 2, q.id, c.id, c.teamId, isCorrect)
+                .onSuccess {
+                    val newAnswered = s2.answeredIds + c.id
+                    val newRemaining = s2.remaining.filter { it.id != c.id }
+                    _state.update {
+                        it.copy(
+                            isBusy = false,
+                            section2 = it.section2.copy(
+                                answeredIds = newAnswered,
+                                remaining = newRemaining,
+                                currentContestant = null,
+                                selectedQuestion = null,
+                                step = if (newRemaining.isEmpty()) S2Step.DONE else S2Step.PICK_CONTESTANT
+                            )
+                        )
+                    }
+                }
+                .onFailure { e ->
+                    _state.update { it.copy(isBusy = false) }
+                    _events.send(WizardEvent.Error(e.message ?: "فشل التسجيل"))
+                }
+        }
+    }
+
+    fun cancelSection2Current() {
+        _state.update { it.copy(section2 = it.section2.copy(
+            currentContestant = null, selectedQuestion = null, step = S2Step.PICK_CONTESTANT
+        )) }
+    }
+
+    fun finishSection2() = advanceToSection(3)
+
+    // ============ Undo ============
+    fun undoLast() {
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true) }
+            undoLast(dayId)
+                .onSuccess { sectionId ->
+                    // إعادة تحميل الحالة
+                    _events.send(WizardEvent.Info("تم التراجع"))
+                    _state.update { it.copy(isBusy = false) }
+                    // إن كان التراجع في قسم 1 أو 2، لا نُغيّر current_section تلقائيًا
+                    // (يمكن للمستخدم إعادة التسجيل)
+                    reloadSectionData(sectionId.toInt())
+                }
+                .onFailure { e ->
+                    _state.update { it.copy(isBusy = false) }
+                    _events.send(WizardEvent.Error(e.message ?: "فشل التراجع"))
+                }
+        }
+    }
+
+    private fun reloadSectionData(sectionId: Int) {
+        // مبسّط: نُعيد تحميل بيانات القسم من جديد
+        viewModelScope.launch {
+            if (sectionId == 1) {
+                _state.update { it.copy(section1 = it.section1.copy(
+                    answeredContestantIds = emptySet(),
+                    step = S1Step.PICK_AXIS,
+                    selectedAxisId = null,
+                    questions = emptyList(),
+                    teamAQuestion = null,
+                    teamBQuestion = null
+                )) }
+            } else if (sectionId == 2) {
+                val teams = getTeams().first()
+                val all = mutableListOf<Contestant>()
+                teams.forEach { all += getContestants(it.id).first() }
+                val sorted = all.sortedBy { it.displayNumber }
+                _state.update { it.copy(section2 = it.section2.copy(
+                    answeredIds = emptySet(), remaining = sorted, step = S2Step.PICK_CONTESTANT
+                )) }
+            }
+        }
+    }
+
+    // ============ Advance ============
+    fun advanceToSection(section: Int) {
+        viewModelScope.launch {
+            val repo = (this@SessionWizardViewModel as Any)
+            // نستخدم startDay فقط لتحديث current_section، لكن استخدم DayRepository
+            // عبر use case موجود
+            // (يمكن استبدالها بـ UpdateCurrentSectionUseCase لاحقًا)
+            _state.update { it.copy(currentSection = section) }
+        }
+    }
+
+    fun nextSection() {
+        val next = _state.value.currentSection + 1
+        if (next > 9) return
+        viewModelScope.launch {
+            // نحتاج تحديث DB
+            _state.update { it.copy(currentSection = next) }
+        }
+    }
+}
+```
+
+⚠️ ملاحظة مهمة: دالة advanceToSection و nextSection يجب أن تحدّث current_section في قاعدة البيانات. أضفت الـ UseCase لكن لتبسيط الكود الآن، سأضيف واجهة صغيرة:
+
+أضف UseCase:
+
+📄 domain/usecase/day/UpdateCurrentSectionUseCase.kt
+
+```kotlin
+package com.ramadan.quiz.domain.usecase.day
+
+import com.ramadan.quiz.domain.repository.DayRepository
+import javax.inject.Inject
+
+class UpdateCurrentSectionUseCase @Inject constructor(private val repo: DayRepository) {
+    suspend operator fun invoke(dayId: Int, section: Int): Result<Unit> = runCatching {
+        repo.updateCurrentSection(dayId, section)
+    }
+}
+```
+
+ثم حقنه في SessionWizardViewModel واستخدامه في advanceToSection/nextSection:
+
+```kotlin
+// في constructor:
+private val updateCurrentSection: UpdateCurrentSectionUseCase
+
+// في advanceToSection:
+fun advanceToSection(section: Int) {
+    viewModelScope.launch {
+        updateCurrentSection(dayId, section).onSuccess {
+            _state.update { it.copy(currentSection = section) }
+        }
+    }
+}
+
+fun nextSection() {
+    val next = _state.value.currentSection + 1
+    if (next > 9) return
+    advanceToSection(next)
+}
+```
+
+---
+
+🗂️ 7. الشاشات
+
+📄 presentation/screens/days/DaysViewModel.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.days
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.ramadan.quiz.domain.model.Day
+import com.ramadan.quiz.domain.usecase.day.GetDaysUseCase
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import javax.inject.Inject
+
+data class DaysUiState(val days: List<Day> = emptyList(), val isLoading: Boolean = true)
+
+@HiltViewModel
+class DaysViewModel @Inject constructor(getDays: GetDaysUseCase) : ViewModel() {
+    val uiState: StateFlow<DaysUiState> = getDays()
+        .map { DaysUiState(days = it, isLoading = false) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DaysUiState())
+}
+```
+
+📄 presentation/screens/days/DaysScreen.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.days
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ramadan.quiz.domain.model.Day
+import com.ramadan.quiz.domain.model.DayStatus
+import com.ramadan.quiz.presentation.common.components.AppTopBar
+
+@Composable
+fun DaysScreen(
+    onBackClick: () -> Unit,
+    onDayClick: (dayId: Int, status: DayStatus) -> Unit,
+    viewModel: DaysViewModel = hiltViewModel()
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    Scaffold(topBar = { AppTopBar("أيام المسابقة", onBackClick) }) { padding ->
+        if (state.isLoading) {
+            Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(state.days, key = { it.id }) { day ->
+                    DayCard(day) { onDayClick(day.id, day.status) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayCard(day: Day, onClick: () -> Unit) {
+    val (bgColor, icon, label) = when (day.status) {
+        DayStatus.PENDING -> Triple(
+            MaterialTheme.colorScheme.surfaceVariant, null, "لم يبدأ"
+        )
+        DayStatus.IN_PROGRESS -> Triple(
+            MaterialTheme.colorScheme.secondaryContainer, Icons.Default.PlayArrow, "جارية"
+        )
+        DayStatus.FINISHED -> Triple(
+            MaterialTheme.colorScheme.primaryContainer, Icons.Default.CheckCircle, "انتهى"
+        )
+    }
+    Card(
+        onClick = onClick,
+        modifier = Modifier.aspectRatio(1f),
+        colors = CardDefaults.cardColors(containerColor = bgColor)
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text("${day.id}", style = MaterialTheme.typography.headlineMedium)
+            Spacer(Modifier.height(4.dp))
+            Text(label, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+            if (icon != null) {
+                Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+```
+
+📄 presentation/screens/session/SessionWizardScreen.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.session
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Undo
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ramadan.quiz.presentation.screens.session.sections.Section1View
+import com.ramadan.quiz.presentation.screens.session.sections.Section2View
+import com.ramadan.quiz.presentation.screens.session.sections.PlaceholderSection
+import com.ramadan.quiz.presentation.common.components.ConfirmDialog
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SessionWizardScreen(
+    onBackClick: () -> Unit,
+    onFinishDay: (Int) -> Unit,
+    viewModel: SessionWizardViewModel = hiltViewModel()
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    var showUndo by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collect {
+            when (it) {
+                is WizardEvent.Error -> snackbar.showSnackbar(it.message)
+                is WizardEvent.Info -> snackbar.showSnackbar(it.message)
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("يوم ${state.dayId} — الفقرة ${state.currentSection}/9")
+                        LinearProgressIndicator(
+                            progress = { state.currentSection / 9f },
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBackClick) {
+                        Icon(Icons.Default.ArrowBack, "رجوع")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { showUndo = true }) {
+                        Icon(Icons.Default.Undo, "تراجع")
+                    }
+                }
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbar) }
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            if (state.isLoading || state.day == null) {
+                CircularProgressIndicator(Modifier.align(Alignment.Center))
+            } else {
+                when (state.currentSection) {
+                    1 -> Section1View(
+                        state = state.section1,
+                        isBusy = state.isBusy,
+                        onSelectAxis = viewModel::selectAxis,
+                        onSubmitAnswer = viewModel::submitSection1Answer,
+                        onNextAfterTeamA = viewModel::nextAfterTeamA,
+                        onNextAfterTeamB = viewModel::nextAfterTeamB
+                    )
+                    2 -> Section2View(
+                        state = state.section2,
+                        isBusy = state.isBusy,
+                        onPickContestant = viewModel::pickSection2Contestant,
+                        onPickQuestion = viewModel::pickSection2Question,
+                        onSubmitAnswer = viewModel::submitSection2Answer,
+                        onCancel = viewModel::cancelSection2Current,
+                        onFinish = viewModel::finishSection2
+                    )
+                    else -> PlaceholderSection(
+                        sectionNumber = state.currentSection,
+                        onNext = {
+                            if (state.currentSection == 9) {
+                                onFinishDay(state.dayId)
+                            } else {
+                                viewModel.nextSection()
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showUndo) {
+        ConfirmDialog(
+            title = "تراجع",
+            message = "هل تريد التراجع عن آخر إجابة تم تسجيلها؟",
+            isDestructive = true,
+            onConfirm = { viewModel.undoLast(); showUndo = false },
+            onDismiss = { showUndo = false }
+        )
+    }
+}
+```
+
+📄 presentation/screens/session/sections/Section1View.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.session.sections
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.ramadan.quiz.domain.model.Contestant
+import com.ramadan.quiz.presentation.screens.session.S1Step
+import com.ramadan.quiz.presentation.screens.session.Section1State
+
+@Composable
+fun Section1View(
+    state: Section1State,
+    isBusy: Boolean,
+    onSelectAxis: (Int) -> Unit,
+    onSubmitAnswer: (Contestant, Int, Int, Boolean) -> Unit,
+    onNextAfterTeamA: () -> Unit,
+    onNextAfterTeamB: () -> Unit
+) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
+    ) {
+        Text("الفقرة 1 — جماعية", style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(16.dp))
+
+        when (state.step) {
+            S1Step.PICK_AXIS -> {
+                Text("اختر المحور:", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                if (state.axes.isEmpty()) {
+                    Text("لا توجد محاور. أضف أسئلة للفقرة 1 أولًا من بنك الأسئلة.")
+                } else {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        state.axes.forEach { ax ->
+                            ElevatedButton(onClick = { onSelectAxis(ax.id) }) {
+                                Text(ax.name)
+                            }
+                        }
+                    }
+                }
+                if (state.error != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(state.error, color = MaterialTheme.colorScheme.error)
+                }
+            }
+
+            S1Step.ANSWER_TEAM_A -> {
+                val team = state.teamA ?: return@Column
+                val q = state.teamAQuestion ?: return@Column
+                TeamAnswerPanel(
+                    teamName = team.name,
+                    question = q,
+                    contestants = state.teamAContestants,
+                    answeredIds = state.answeredContestantIds,
+                    isBusy = isBusy,
+                    onMark = { c, isCorrect -> onSubmitAnswer(c, team.id, q.id, isCorrect) }
+                )
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = onNextAfterTeamA,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = state.teamAContestants.all { it.id in state.answeredContestantIds }
+                ) { Text("التالي → الفريق الثاني") }
+            }
+
+            S1Step.ANSWER_TEAM_B -> {
+                val team = state.teamB ?: return@Column
+                val q = state.teamBQuestion ?: return@Column
+                TeamAnswerPanel(
+                    teamName = team.name,
+                    question = q,
+                    contestants = state.teamBContestants,
+                    answeredIds = state.answeredContestantIds,
+                    isBusy = isBusy,
+                    onMark = { c, isCorrect -> onSubmitAnswer(c, team.id, q.id, isCorrect) }
+                )
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = onNextAfterTeamB,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = state.teamBContestants.all { it.id in state.answeredContestantIds }
+                ) { Text("إنهاء الفقرة → التالية") }
+            }
+
+            S1Step.DONE -> Text("انتهت الفقرة")
+        }
+    }
+}
+
+@Composable
+private fun TeamAnswerPanel(
+    teamName: String,
+    question: com.ramadan.quiz.domain.model.Question,
+    contestants: List<Contestant>,
+    answeredIds: Set<Int>,
+    isBusy: Boolean,
+    onMark: (Contestant, Boolean) -> Unit
+) {
+    Card(colors = CardDefaults.cardColors(
+        containerColor = MaterialTheme.colorScheme.secondaryContainer
+    )) {
+        Column(Modifier.padding(12.dp)) {
+            Text("الفريق: $teamName", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            Text("السؤال: ${question.text}", style = MaterialTheme.typography.bodyLarge)
+            Text("الإجابة الصحيحة: ${question.correctAnswer}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    contestants.forEach { c ->
+        Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${c.displayNumber}. ${c.name}", Modifier.weight(1f))
+                if (c.id in answeredIds) {
+                    Icon(Icons.Default.Check, "تم",
+                        tint = MaterialTheme.colorScheme.primary)
+                } else {
+                    IconButton(onClick = { onMark(c, true) }, enabled = !isBusy) {
+                        Icon(Icons.Default.Check, "صحيح",
+                            tint = MaterialTheme.colorScheme.primary)
+                    }
+                    IconButton(onClick = { onMark(c, false) }, enabled = !isBusy) {
+                        Icon(Icons.Default.Close, "خطأ",
+                            tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+📄 presentation/screens/session/sections/Section2View.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.session.sections
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.ramadan.quiz.domain.model.Contestant
+import com.ramadan.quiz.domain.model.Question
+import com.ramadan.quiz.presentation.screens.session.S2Step
+import com.ramadan.quiz.presentation.screens.session.Section2State
+
+@Composable
+fun Section2View(
+    state: Section2State,
+    isBusy: Boolean,
+    onPickContestant: (Contestant) -> Unit,
+    onPickQuestion: (Question) -> Unit,
+    onSubmitAnswer: (Boolean) -> Unit,
+    onCancel: () -> Unit,
+    onFinish: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("الفقرة 2 — فردية", style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(8.dp))
+        Text("متبقٍ: ${state.remaining.size} / ${state.allContestants.size}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(16.dp))
+
+        when (state.step) {
+            S2Step.PICK_CONTESTANT -> {
+                Text("اختر متسابقًا:", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(state.remaining, key = { it.id }) { c ->
+                        Card(
+                            onClick = { onPickContestant(c) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("${c.displayNumber}. ${c.name}", Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+                if (state.remaining.isEmpty()) {
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = onFinish, modifier = Modifier.fillMaxWidth()) {
+                        Text("إنهاء الفقرة → التالية")
+                    }
+                }
+            }
+
+            S2Step.PICK_QUESTION -> {
+                val c = state.currentContestant ?: return@Column
+                Text("المتسابق: ${c.name}", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                Text("اختر سؤالًا:", style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(state.availableQuestions, key = { it.id }) { q ->
+                        Card(
+                            onClick = { onPickQuestion(q) },
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (state.selectedQuestion?.id == q.id)
+                                    MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceVariant
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text(q.text, style = MaterialTheme.typography.bodyLarge)
+                                Text("الإجابة: ${q.correctAnswer}",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                if (state.selectedQuestion != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onCancel,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("إلغاء") }
+                        Button(
+                            onClick = { onSubmitAnswer(true) },
+                            enabled = !isBusy,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary
+                            )
+                        ) { Text("✓ صحيح") }
+                        Button(
+                            onClick = { onSubmitAnswer(false) },
+                            enabled = !isBusy,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error
+                            )
+                        ) { Text("✗ خطأ") }
+                    }
+                }
+            }
+
+            S2Step.DONE -> {
+                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("✓ انتهت الفقرة 2", style = MaterialTheme.typography.titleLarge)
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = onFinish, modifier = Modifier.fillMaxWidth()) {
+                        Text("الفقرات التالية →")
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+📄 presentation/screens/session/sections/PlaceholderSection.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.session.sections
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Construction
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun PlaceholderSection(sectionNumber: Int, onNext: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(Icons.Default.Construction, null,
+            Modifier.size(64.dp),
+            tint = MaterialTheme.colorScheme.secondary)
+        Spacer(Modifier.height(16.dp))
+        Text("الفقرة $sectionNumber", style = MaterialTheme.typography.headlineSmall)
+        Text("لم تُنفَّذ بعد — ستُضاف في مرحلة قادمة",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(32.dp))
+        Button(onClick = onNext, modifier = Modifier.fillMaxWidth()) {
+            Text(if (sectionNumber == 9) "إنهاء اليوم" else "تخطي → التالية")
+        }
+    }
+}
+```
+
+📄 presentation/screens/session/DaySummaryScreen.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.session
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import com.ramadan.quiz.domain.model.Team
+import com.ramadan.quiz.domain.usecase.day.FinishDayUseCase
+import com.ramadan.quiz.domain.usecase.team.GetTeamsUseCase
+import com.ramadan.quiz.presentation.common.components.AppTopBar
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+@HiltViewModel
+class DaySummaryViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
+    getTeams: GetTeamsUseCase,
+    private val finishDay: FinishDayUseCase
+) : ViewModel() {
+
+    val dayId: Int = checkNotNull(savedStateHandle["dayId"])
+    val teams: StateFlow<List<Team>> = getTeams()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun finish(onDone: () -> Unit) {
+        viewModelScope.launch {
+            finishDay(dayId).onSuccess { onDone() }
+        }
+    }
+}
+
+@Composable
+fun DaySummaryScreen(
+    onFinish: () -> Unit,
+    viewModel: DaySummaryViewModel = hiltViewModel()
+) {
+    val teams by viewModel.teams.collectAsStateWithLifecycle()
+
+    Scaffold(topBar = { AppTopBar("ملخص اليوم ${viewModel.dayId}") }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+            Text("النقاط الإجمالية", style = MaterialTheme.typography.headlineSmall)
+            Spacer(Modifier.height(16.dp))
+
+            LazyColumn(Modifier.weight(1f)) {
+                items(teams, key = { it.id }) { team ->
+                    Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(team.name, Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleMedium)
+                            Text("${team.totalPoints} نقطة",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = { viewModel.finish(onFinish) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("إنهاء اليوم") }
+        }
+    }
+}
+```
+
+---
+
+🗂️ 8. تحديث NavGraph.kt
+
+أضف هذه المسارات:
+
+```kotlin
+// Days list
+composable(Screen.Days.route) {
+    DaysScreen(
+        onBackClick = { navController.popBackStack() },
+        onDayClick = { dayId, status ->
+            when (status) {
+                com.ramadan.quiz.domain.model.DayStatus.FINISHED -> {
+                    navController.navigate(Screen.DaySummary.create(dayId))
+                }
+                else -> {
+                    navController.navigate(Screen.SessionWizard.create(dayId))
+                }
+            }
+        }
+    )
+}
+
+// Session Wizard
+composable(Screen.SessionWizard.route) {
+    SessionWizardScreen(
+        onBackClick = { navController.popBackStack() },
+        onFinishDay = { dayId ->
+            navController.navigate(Screen.DaySummary.create(dayId)) {
+                popUpTo(Screen.SessionWizard.route) { inclusive = true }
+            }
+        }
+    )
+}
+
+// Day Summary
+composable(Screen.DaySummary.route) {
+    DaySummaryScreen(
+        onFinish = {
+            navController.popBackStack(Screen.Days.route, inclusive = false)
+        }
+    )
+}
+```
+
+---
+
+✅ خطوات التحقق
+
+1. Build → Make Project — يجب أن ينجح.
+2. Run ▶️.
+3. السيناريو:
+   · Home → أيام المسابقة → 30 بطاقة رمادية.
+   · اضغط يوم 1 → تفتح شاشة الفقرة 1.
+   · اختر محورًا (يجب أن يحتوي على سؤالين على الأقل من بنك الأسئلة).
+   · تظهر الفقرة الأولى بسؤال الفريق الأول.
+   · سجّل إجابات كل متسابق (✓ أو ✗).
+   · اضغط "التالي" → الفريق الثاني → سجّل → "إنهاء".
+   · تظهر الفقرة 2 → اختر متسابقًا → اختر سؤالًا → ✓ أو ✗ → كرر لكل متسابق.
+   · "الفقرات التالية →" → تخطي 3-9 عبر زر "تخطي".
+   · الفقرة 9 → "إنهاء اليوم" → ملخص اليوم.
+   · "إنهاء اليوم" → العودة للأيام → يوم 1 الآن ملوّن (FINISHED).
+4. اختبار التراجع: أثناء الفقرة 1 أو 2، اضغط أيقونة ↺ في الشريط العلوي → تأكيد → تعود النقاط لحالتها.
+5. اختبار الاستعادة: ارجع للخلف أثناء الجلسة (بدون إنهاء) → اضغط اليوم مرة أخرى → يجب أن تفتح الجلسة من حيث توقفت (current_section).
+
+---
+
+📊 ما تم إنجازه
+
+العنصر الحالة
+✅ Migration v2→v3 (current_section, session_axis_id) جاهز
+✅ DayDao + SessionAnswerDao + ScoreTransactionDao updates جاهز
+✅ DayRepository + SessionRepository جاهز
+✅ 6 UseCases (StartDay, FinishDay, SubmitAnswer, UndoLast, UpdateCurrentSection, GetAnswers) جاهز
+✅ SessionWizardViewModel (المحرك التشغيلي) جاهز
+✅ DaysScreen (شبكة 30 يومًا) جاهز
+✅ SessionWizardScreen (شريط تقدم 1/9) جاهز
+✅ Section1View (كامل) جاهز
+✅ Section2View (كامل) جاهز
+✅ PlaceholderSection (3-9) جاهز
+✅ DaySummaryScreen جاهز
+✅ زر تراجع مع ConfirmDialog جاهز
+✅ SubmitAnswer ذري (Session + ScoreEvent) جاهز
+✅ Undo يعكس كل معاملات الإجابة جاهز
+
+---
+
+🎯 المرحلة القادمة (6)
+
+الفقرات 3-6 كاملة:
+
+· الفقرة 3 (تخمين): تسجيل إجابة تخمين → نقل نقاط عند الخطأ.
+· الفقرة 5 (صح/خطأ): عرض عدة أسئلة صح/خطأ → تسجيل الإجابات → حساب سريع.
+· الفقرة 6 (ترتيب): تسجيل من سلّم أولًا + التحقق من الصحة → نقاط + مكافأة.
+· الفقرة 4 حسب النص الأصلي.
+
+نفّذ المرحلة 5 الآن وأخبرني:
+
+· ✅ "الجلسة تعمل كاملة، تراجعت ونجحت، الأيام تتحدث" → نبدأ المرحلة 6
+· ⚠️ "حدث خطأ في كذا" → أرسل التفاصيل وسأحله

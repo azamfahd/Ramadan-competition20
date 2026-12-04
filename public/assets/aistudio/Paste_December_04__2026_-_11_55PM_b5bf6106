@@ -1,0 +1,1347 @@
+🎯 المرحلة 6 — الفقرات 3 و4 و5 و6 (تحويل، نقاط يدوية، صح/خطأ، ترتيب)
+
+📋 ملخص المرحلة
+
+هذه المرحلة تُكمل النصف الثاني من الجلسة. ستنجز:
+
+· الفقرة 3 (تخمين): إجابة صحيحة → +3، إجابة خاطئة → نقل 3 نقاط للفريق الآخر.
+· الفقرة 4 (حرة/جماعية إضافية): اختيار فريق + سؤال → ✓/✗ بنقاط السؤال نفسه.
+· الفقرة 5 (صح/خطأ): مجموعة عبارات لكل فريق → +1 لكل صحيحة (بدون خصم).
+· الفقرة 6 (ترتيب): تسجيل من سلّم أولًا + صحة كل فريق → +6 للأول الصحيح، +5 للثاني الصحيح.
+
+كل شيء داخل معاملات ذرية (Transactions)، والتّراجع يعمل تلقائيًا عبر UndoLastAnswerUseCase الموجود.
+
+---
+
+✅ Pre-Check
+
+· تأكد أن AppDatabase الإصدار 3 (بعد المرحلة 5).
+· تأكد أن TransferEntity و OrderSubmissionEntity غير موجودة بعد في data/local/entity/ — نحن سنضيفها الآن. إذا كانت موجودة، أرسل لي محتواها لأتكيّف.
+· تأكد أن ScoreEngine, SessionAnswerDao, SubmitAnswerUseCase, UndoLastAnswerUseCase تعمل (من المرحلة 5).
+
+---
+
+🗂️ 1. تحديث ScoringRules.kt
+
+المسار: domain/scoring/ScoringRules.kt
+
+أضف هذه الثوابت (وابقِ القديمة):
+
+```kotlin
+// ============================================================
+// الفقرة 3 — تخمين
+// ============================================================
+const val S3_CORRECT_POINTS = 3
+const val S3_WRONG_TRANSFER_POINTS = 3
+
+// ============================================================
+// الفقرة 4 — حرة/جماعية إضافية
+// ============================================================
+const val S4_DEFAULT_WRONG_PENALTY = -1   // الصحيح يأخذ نقاط السؤال تلقائيًا
+
+// ============================================================
+// الفقرة 5 — صح/خطأ
+// ============================================================
+const val S5_CORRECT = 1
+// لا خصم على الخطأ (قرار مبدئي، عدّل عند الحاجة)
+
+// ============================================================
+// الفقرة 6 — ترتيب
+// ============================================================
+const val S6_FIRST_CORRECT_TEAM = 5
+const val S6_FIRST_CORRECT_BONUS = 1      // +5+1=6 للأول الصحيح
+const val S6_SECOND_CORRECT_TEAM = 5      // بدون مكافأة للثاني
+```
+
+---
+
+🗂️ 2. الكيانات الجديدة + Migration
+
+📄 data/local/entity/TransferEntity.kt
+
+```kotlin
+package com.ramadan.quiz.data.local.entity
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+@Entity(
+    tableName = "transfers",
+    foreignKeys = [
+        ForeignKey(DayEntity::class, ["id"], ["day_id"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(TeamEntity::class, ["id"], ["from_team_id"]),
+        ForeignKey(TeamEntity::class, ["id"], ["to_team_id"])
+    ],
+    indices = [Index("day_id"), Index("from_team_id"), Index("to_team_id")]
+)
+data class TransferEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "day_id") val dayId: Int,
+    @ColumnInfo(name = "section_id") val sectionId: Int,
+    @ColumnInfo(name = "from_team_id") val fromTeamId: Int,
+    @ColumnInfo(name = "to_team_id") val toTeamId: Int,
+    val points: Int,
+    val reason: String,
+    @ColumnInfo(name = "related_answer_id") val relatedAnswerId: Long? = null,
+    @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis()
+)
+```
+
+📄 data/local/entity/OrderSubmissionEntity.kt
+
+```kotlin
+package com.ramadan.quiz.data.local.entity
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+@Entity(
+    tableName = "order_submissions",
+    foreignKeys = [
+        ForeignKey(DayEntity::class, ["id"], ["day_id"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(TeamEntity::class, ["id"], ["team_id"])
+    ],
+    indices = [Index("day_id"), Index("team_id")]
+)
+data class OrderSubmissionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "day_id") val dayId: Int,
+    @ColumnInfo(name = "team_id") val teamId: Int,
+    @ColumnInfo(name = "submission_order") val submissionOrder: Int, // 1 أو 2
+    @ColumnInfo(name = "is_correct") val isCorrect: Boolean,
+    @ColumnInfo(name = "bonus_awarded", defaultValue = "0") val bonusAwarded: Int = 0,
+    @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis()
+)
+```
+
+📄 data/local/db/Migrations.kt (تحديث)
+
+أضف:
+
+```kotlin
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS `transfers` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `day_id` INTEGER NOT NULL,
+                `section_id` INTEGER NOT NULL,
+                `from_team_id` INTEGER NOT NULL,
+                `to_team_id` INTEGER NOT NULL,
+                `points` INTEGER NOT NULL,
+                `reason` TEXT NOT NULL,
+                `related_answer_id` INTEGER,
+                `created_at` INTEGER NOT NULL,
+                FOREIGN KEY(`day_id`) REFERENCES `days`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                FOREIGN KEY(`from_team_id`) REFERENCES `teams`(`id`) ON UPDATE NO ACTION ON DELETE NO ACTION,
+                FOREIGN KEY(`to_team_id`) REFERENCES `teams`(`id`) ON UPDATE NO ACTION ON DELETE NO ACTION
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_transfers_day_id` ON `transfers`(`day_id`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_transfers_from_team_id` ON `transfers`(`from_team_id`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_transfers_to_team_id` ON `transfers`(`to_team_id`)")
+
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS `order_submissions` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `day_id` INTEGER NOT NULL,
+                `team_id` INTEGER NOT NULL,
+                `submission_order` INTEGER NOT NULL,
+                `is_correct` INTEGER NOT NULL,
+                `bonus_awarded` INTEGER NOT NULL DEFAULT 0,
+                `created_at` INTEGER NOT NULL,
+                FOREIGN KEY(`day_id`) REFERENCES `days`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                FOREIGN KEY(`team_id`) REFERENCES `teams`(`id`) ON UPDATE NO ACTION ON DELETE NO ACTION
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_order_submissions_day_id` ON `order_submissions`(`day_id`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_order_submissions_team_id` ON `order_submissions`(`team_id`)")
+    }
+}
+
+val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+```
+
+📄 AppDatabase.kt — تحديث:
+
+· version = 4
+· أضف TransferEntity::class, OrderSubmissionEntity::class في entities
+· أضف abstract fun transferDao(): TransferDao
+· أضف abstract fun orderSubmissionDao(): OrderSubmissionDao
+· تأكد أن Migrations.ALL مُحدَّث
+
+---
+
+🗂️ 3. DAOs
+
+📄 data/local/dao/TransferDao.kt
+
+```kotlin
+package com.ramadan.quiz.data.local.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+import com.ramadan.quiz.data.local.entity.TransferEntity
+
+@Dao
+interface TransferDao {
+    @Insert
+    suspend fun insert(entity: TransferEntity): Long
+
+    @Query("SELECT * FROM transfers WHERE day_id = :dayId ORDER BY created_at DESC")
+    suspend fun getByDay(dayId: Int): List<TransferEntity>
+
+    @Query("SELECT * FROM transfers WHERE related_answer_id = :answerId")
+    suspend fun getByRelatedAnswerId(answerId: Long): List<TransferEntity>
+}
+```
+
+📄 data/local/dao/OrderSubmissionDao.kt
+
+```kotlin
+package com.ramadan.quiz.data.local.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+import com.ramadan.quiz.data.local.entity.OrderSubmissionEntity
+
+@Dao
+interface OrderSubmissionDao {
+    @Insert
+    suspend fun insert(entity: OrderSubmissionEntity): Long
+
+    @Query("SELECT * FROM order_submissions WHERE day_id = :dayId ORDER BY submission_order ASC")
+    suspend fun getByDay(dayId: Int): List<OrderSubmissionEntity>
+
+    @Query("SELECT COUNT(*) FROM order_submissions WHERE day_id = :dayId")
+    suspend fun countByDay(dayId: Int): Int
+}
+```
+
+---
+
+🗂️ 4. Domain Models + Mappers
+
+📄 domain/model/Transfer.kt
+
+```kotlin
+package com.ramadan.quiz.domain.model
+
+data class Transfer(
+    val id: Long = 0,
+    val dayId: Int,
+    val sectionId: Int,
+    val fromTeamId: Int,
+    val toTeamId: Int,
+    val points: Int,
+    val reason: String,
+    val relatedAnswerId: Long? = null,
+    val createdAt: Long = System.currentTimeMillis()
+)
+```
+
+📄 domain/model/OrderSubmission.kt
+
+```kotlin
+package com.ramadan.quiz.domain.model
+
+data class OrderSubmission(
+    val id: Long = 0,
+    val dayId: Int,
+    val teamId: Int,
+    val submissionOrder: Int,
+    val isCorrect: Boolean,
+    val bonusAwarded: Int = 0,
+    val createdAt: Long = System.currentTimeMillis()
+)
+```
+
+📄 data/mapper/TransferMapper.kt
+
+```kotlin
+package com.ramadan.quiz.data.mapper
+
+import com.ramadan.quiz.data.local.entity.TransferEntity
+import com.ramadan.quiz.domain.model.Transfer
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class TransferMapper @Inject constructor() {
+    fun toDomain(e: TransferEntity) = Transfer(
+        e.id, e.dayId, e.sectionId, e.fromTeamId, e.toTeamId, e.points, e.reason, e.relatedAnswerId, e.createdAt
+    )
+    fun toEntity(d: Transfer) = TransferEntity(
+        d.id, d.dayId, d.sectionId, d.fromTeamId, d.toTeamId, d.points, d.reason, d.relatedAnswerId, d.createdAt
+    )
+}
+```
+
+📄 data/mapper/OrderSubmissionMapper.kt
+
+```kotlin
+package com.ramadan.quiz.data.mapper
+
+import com.ramadan.quiz.data.local.entity.OrderSubmissionEntity
+import com.ramadan.quiz.domain.model.OrderSubmission
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class OrderSubmissionMapper @Inject constructor() {
+    fun toDomain(e: OrderSubmissionEntity) = OrderSubmission(
+        e.id, e.dayId, e.teamId, e.submissionOrder, e.isCorrect, e.bonusAwarded, e.createdAt
+    )
+    fun toEntity(d: OrderSubmission) = OrderSubmissionEntity(
+        d.id, d.dayId, d.teamId, d.submissionOrder, d.isCorrect, d.bonusAwarded, d.createdAt
+    )
+}
+```
+
+---
+
+🗂️ 5. UseCases
+
+📄 domain/usecase/session/SubmitSection3AnswerUseCase.kt ⭐
+
+```kotlin
+package com.ramadan.quiz.domain.usecase.session
+
+import androidx.room.withTransaction
+import com.ramadan.quiz.data.local.dao.SessionAnswerDao
+import com.ramadan.quiz.data.local.dao.TransferDao
+import com.ramadan.quiz.data.local.db.AppDatabase
+import com.ramadan.quiz.data.local.entity.SessionAnswerEntity
+import com.ramadan.quiz.data.local.entity.TransferEntity
+import com.ramadan.quiz.domain.model.ScoreEvent
+import com.ramadan.quiz.domain.model.ScoreResult
+import com.ramadan.quiz.domain.scoring.ScoreEngine
+import com.ramadan.quiz.domain.scoring.ScoringRules
+import javax.inject.Inject
+
+/**
+ * الفقرة 3 — تخمين:
+ *  - صحيح → +3 للفريق المجيب فقط (بدون متسابق محدد)
+ *  - خاطئ → نقل 3 نقاط من الفريق المجيب إلى الفريق الآخر
+ */
+class SubmitSection3AnswerUseCase @Inject constructor(
+    private val db: AppDatabase,
+    private val sessionDao: SessionAnswerDao,
+    private val transferDao: TransferDao,
+    private val engine: ScoreEngine
+) {
+    suspend operator fun invoke(
+        dayId: Int,
+        questionId: Int,
+        answeringTeamId: Int,
+        otherTeamId: Int,
+        isCorrect: Boolean
+    ): Result<Long> = runCatching {
+        db.withTransaction {
+            val answerId = sessionDao.insert(
+                SessionAnswerEntity(
+                    dayId = dayId, sectionId = 3, questionId = questionId,
+                    contestantId = null, teamId = answeringTeamId,
+                    isCorrect = isCorrect,
+                    pointsAwarded = if (isCorrect) ScoringRules.S3_CORRECT_POINTS
+                                    else -ScoringRules.S3_WRONG_TRANSFER_POINTS
+                )
+            )
+
+            if (isCorrect) {
+                val r = engine.apply(
+                    ScoreEvent.CorrectAnswer(
+                        dayId = dayId, sectionId = 3, questionId = questionId,
+                        contestantId = null, teamId = answeringTeamId,
+                        points = ScoringRules.S3_CORRECT_POINTS,
+                        reason = "تخمين صحيح",
+                        relatedAnswerId = answerId
+                    )
+                )
+                if (r is ScoreResult.Failure) error(r.message)
+            } else {
+                val r = engine.apply(
+                    ScoreEvent.Transfer(
+                        dayId = dayId, sectionId = 3,
+                        fromTeamId = answeringTeamId,
+                        toTeamId = otherTeamId,
+                        points = ScoringRules.S3_WRONG_TRANSFER_POINTS,
+                        reason = "تخمين خاطئ — نقل نقاط"
+                    )
+                )
+                if (r is ScoreResult.Failure) error(r.message)
+
+                transferDao.insert(
+                    TransferEntity(
+                        dayId = dayId, sectionId = 3,
+                        fromTeamId = answeringTeamId, toTeamId = otherTeamId,
+                        points = ScoringRules.S3_WRONG_TRANSFER_POINTS,
+                        reason = "تخمين خاطئ",
+                        relatedAnswerId = answerId
+                    )
+                )
+            }
+            answerId
+        }
+    }
+}
+```
+
+📄 domain/usecase/session/SubmitSection4AnswerUseCase.kt
+
+```kotlin
+package com.ramadan.quiz.domain.usecase.session
+
+import androidx.room.withTransaction
+import com.ramadan.quiz.data.local.dao.QuestionDao
+import com.ramadan.quiz.data.local.dao.SessionAnswerDao
+import com.ramadan.quiz.data.local.db.AppDatabase
+import com.ramadan.quiz.data.local.entity.SessionAnswerEntity
+import com.ramadan.quiz.domain.model.ScoreEvent
+import com.ramadan.quiz.domain.model.ScoreResult
+import com.ramadan.quiz.domain.scoring.ScoreEngine
+import com.ramadan.quiz.domain.scoring.ScoringRules
+import javax.inject.Inject
+
+/**
+ * الفقرة 4 — حرة/جماعية إضافية:
+ *  - الصحيح = نقاط السؤال نفسه
+ *  - الخطأ = S4_DEFAULT_WRONG_PENALTY
+ *  - النقاط للفريق فقط
+ */
+class SubmitSection4AnswerUseCase @Inject constructor(
+    private val db: AppDatabase,
+    private val sessionDao: SessionAnswerDao,
+    private val questionDao: QuestionDao,
+    private val engine: ScoreEngine
+) {
+    suspend operator fun invoke(
+        dayId: Int,
+        questionId: Int,
+        teamId: Int,
+        isCorrect: Boolean
+    ): Result<Long> = runCatching {
+        db.withTransaction {
+            val question = questionDao.getById(questionId)
+                ?: error("السؤال غير موجود")
+            val awarded = if (isCorrect) question.points else ScoringRules.S4_DEFAULT_WRONG_PENALTY
+
+            val answerId = sessionDao.insert(
+                SessionAnswerEntity(
+                    dayId = dayId, sectionId = 4, questionId = questionId,
+                    contestantId = null, teamId = teamId,
+                    isCorrect = isCorrect, pointsAwarded = awarded
+                )
+            )
+
+            val event = if (isCorrect) {
+                ScoreEvent.CorrectAnswer(
+                    dayId, 4, questionId, null, teamId,
+                    points = question.points, reason = "إجابة صحيحة - فقرة 4",
+                    relatedAnswerId = answerId
+                )
+            } else {
+                ScoreEvent.WrongAnswer(
+                    dayId, 4, questionId, null, teamId,
+                    penalty = ScoringRules.S4_DEFAULT_WRONG_PENALTY,
+                    reason = "إجابة خاطئة - فقرة 4",
+                    relatedAnswerId = answerId
+                )
+            }
+            val r = engine.apply(event)
+            if (r is ScoreResult.Failure) error(r.message)
+            answerId
+        }
+    }
+}
+```
+
+📄 domain/usecase/session/SubmitSection5BatchUseCase.kt ⭐
+
+```kotlin
+package com.ramadan.quiz.domain.usecase.session
+
+import androidx.room.withTransaction
+import com.ramadan.quiz.data.local.dao.SessionAnswerDao
+import com.ramadan.quiz.data.local.db.AppDatabase
+import com.ramadan.quiz.data.local.entity.SessionAnswerEntity
+import com.ramadan.quiz.domain.model.ScoreEvent
+import com.ramadan.quiz.domain.model.ScoreResult
+import com.ramadan.quiz.domain.scoring.ScoreEngine
+import com.ramadan.quiz.domain.scoring.ScoringRules
+import javax.inject.Inject
+
+/**
+ * الفقرة 5 — صح/خطأ:
+ * دفعة واحدة لكل فريق. كل إجابة صحيحة = +1 للفريق (بدون خصم على الخطأ).
+ * إن لم تكن هناك إجابة صحيحة، لا تُسجل أي نقاط لكن تُسجل الإجابات.
+ */
+class SubmitSection5BatchUseCase @Inject constructor(
+    private val db: AppDatabase,
+    private val sessionDao: SessionAnswerDao,
+    private val engine: ScoreEngine
+) {
+    /**
+     * @param answers map من questionId -> isCorrect
+     */
+    suspend operator fun invoke(
+        dayId: Int,
+        teamId: Int,
+        answers: Map<Int, Boolean>
+    ): Result<Int> = runCatching {
+        db.withTransaction {
+            var correct = 0
+            answers.forEach { (qId, isCorrect) ->
+                val awarded = if (isCorrect) ScoringRules.S5_CORRECT else 0
+                val answerId = sessionDao.insert(
+                    SessionAnswerEntity(
+                        dayId = dayId, sectionId = 5, questionId = qId,
+                        contestantId = null, teamId = teamId,
+                        isCorrect = isCorrect, pointsAwarded = awarded
+                    )
+                )
+                if (isCorrect) {
+                    val r = engine.apply(
+                        ScoreEvent.TeamBonus(
+                            dayId = dayId, sectionId = 5, teamId = teamId,
+                            points = ScoringRules.S5_CORRECT,
+                            reason = "صح/خطأ — إجابة صحيحة (#$qId)"
+                        )
+                    )
+                    if (r is ScoreResult.Failure) error(r.message)
+                    correct++
+                }
+            }
+            correct
+        }
+    }
+}
+```
+
+📄 domain/usecase/session/SubmitSection6ResultUseCase.kt ⭐
+
+```kotlin
+package com.ramadan.quiz.domain.usecase.session
+
+import androidx.room.withTransaction
+import com.ramadan.quiz.data.local.dao.OrderSubmissionDao
+import com.ramadan.quiz.data.local.dao.SessionAnswerDao
+import com.ramadan.quiz.data.local.db.AppDatabase
+import com.ramadan.quiz.data.local.entity.OrderSubmissionEntity
+import com.ramadan.quiz.data.local.entity.SessionAnswerEntity
+import com.ramadan.quiz.domain.model.ScoreEvent
+import com.ramadan.quiz.domain.model.ScoreResult
+import com.ramadan.quiz.domain.scoring.ScoreEngine
+import com.ramadan.quiz.domain.scoring.ScoringRules
+import javax.inject.Inject
+
+/**
+ * الفقرة 6 — ترتيب:
+ *  - الفريق الأول الصحيح: +5 + 1 = 6
+ *  - الفريق الثاني الصحيح: +5
+ *  - الخطأ: 0 (لا خصم)
+ */
+class SubmitSection6ResultUseCase @Inject constructor(
+    private val db: AppDatabase,
+    private val orderDao: OrderSubmissionDao,
+    private val sessionDao: SessionAnswerDao,
+    private val engine: ScoreEngine
+) {
+    suspend operator fun invoke(
+        dayId: Int,
+        questionId: Int,
+        firstTeamId: Int,
+        firstCorrect: Boolean,
+        secondTeamId: Int,
+        secondCorrect: Boolean
+    ): Result<Unit> = runCatching {
+        require(firstTeamId != secondTeamId) { "يجب اختيار فريقين مختلفين" }
+
+        db.withTransaction {
+            val firstBonus = if (firstCorrect) ScoringRules.S6_FIRST_CORRECT_BONUS else 0
+            val firstPoints = if (firstCorrect) ScoringRules.S6_FIRST_CORRECT_TEAM else 0
+            val secondPoints = if (secondCorrect) ScoringRules.S6_SECOND_CORRECT_TEAM else 0
+
+            // 1. سجّل ترتيب التسليم
+            orderDao.insert(OrderSubmissionEntity(
+                dayId, firstTeamId, submissionOrder = 1,
+                isCorrect = firstCorrect, bonusAwarded = firstBonus
+            ))
+            orderDao.insert(OrderSubmissionEntity(
+                dayId, secondTeamId, submissionOrder = 2,
+                isCorrect = secondCorrect, bonusAwarded = 0
+            ))
+
+            // 2. سجّل الإجابات
+            val answerFirstId = sessionDao.insert(SessionAnswerEntity(
+                dayId = dayId, sectionId = 6, questionId = questionId,
+                contestantId = null, teamId = firstTeamId,
+                isCorrect = firstCorrect,
+                pointsAwarded = firstPoints + firstBonus
+            ))
+            val answerSecondId = sessionDao.insert(SessionAnswerEntity(
+                dayId = dayId, sectionId = 6, questionId = questionId,
+                contestantId = null, teamId = secondTeamId,
+                isCorrect = secondCorrect,
+                pointsAwarded = secondPoints
+            ))
+
+            // 3. امنح النقاط
+            if (firstPoints > 0) {
+                val r = engine.apply(ScoreEvent.TeamBonus(
+                    dayId, 6, firstTeamId, firstPoints + firstBonus,
+                    "ترتيب — أول صحيح (+$firstBonus مكافأة)"
+                ))
+                if (r is ScoreResult.Failure) error(r.message)
+            }
+            if (secondPoints > 0) {
+                val r = engine.apply(ScoreEvent.TeamBonus(
+                    dayId, 6, secondTeamId, secondPoints,
+                    "ترتيب — ثاني صحيح"
+                ))
+                if (r is ScoreResult.Failure) error(r.message)
+            }
+
+            Unit
+        }
+    }
+}
+```
+
+---
+
+🗂️ 6. تحديث SessionWizardViewModel
+
+أضف هذه الحالات والدوال (ابقِ كل الموجود):
+
+في الجزء العلوي (States):
+
+```kotlin
+data class Section3State(
+    val teamAQuestion: Question? = null,
+    val teamBQuestion: Question? = null,
+    val teamAAnswered: Boolean = false,
+    val teamBAnswered: Boolean = false,
+    val step: S3Step = S3Step.PICK_QUESTIONS,
+    val teamA: Team? = null,
+    val teamB: Team? = null
+)
+enum class S3Step { PICK_QUESTIONS, ANSWER_TEAM_A, ANSWER_TEAM_B, DONE }
+
+data class Section4State(
+    val questions: List<Question> = emptyList(),
+    val selectedQuestion: Question? = null,
+    val selectedTeam: Team? = null,
+    val teams: List<Team> = emptyList(),
+    val isSubmitted: Boolean = false
+)
+
+data class Section5State(
+    val statements: List<Question> = emptyList(),
+    val teamA: Team? = null,
+    val teamB: Team? = null,
+    val teamAAnswers: Map<Int, Boolean> = emptyMap(),
+    val teamBAnswers: Map<Int, Boolean> = emptyMap(),
+    val currentTeam: S5Team = S5Team.TEAM_A
+)
+enum class S5Team { TEAM_A, TEAM_B, DONE }
+
+data class Section6State(
+    val question: Question? = null,
+    val teamA: Team? = null,
+    val teamB: Team? = null,
+    val firstTeam: Team? = null,
+    val firstCorrect: Boolean? = null,
+    val secondCorrect: Boolean? = null,
+    val isSubmitted: Boolean = false
+)
+```
+
+أضف هذه الحقول في WizardState:
+
+```kotlin
+val section3: Section3State = Section3State(),
+val section4: Section4State = Section4State(),
+val section5: Section5State = Section5State(),
+val section6: Section6State = Section6State()
+```
+
+في init — تحميل بيانات الفقرات 3-6:
+
+```kotlin
+viewModelScope.launch {
+    val teams = getTeams().first()
+    if (teams.size >= 2) {
+        val a = teams[0]; val b = teams[1]
+
+        // تحميل سؤالي الفقرة 3 (أول سؤالين)
+        val q3 = getQuestions(3).first()
+        val q4 = getQuestions(4).first()
+        val q5 = getQuestions(5).first()
+        val q6 = getQuestions(6).first()
+
+        _state.update {
+            it.copy(
+                section3 = it.section3.copy(
+                    teamA = a, teamB = b,
+                    teamAQuestion = q3.getOrNull(0),
+                    teamBQuestion = q3.getOrNull(1)
+                ),
+                section4 = it.section4.copy(teams = teams, questions = q4),
+                section5 = it.section5.copy(teamA = a, teamB = b, statements = q5),
+                section6 = it.section6.copy(
+                    teamA = a, teamB = b,
+                    question = q6.firstOrNull()
+                )
+            )
+        }
+    }
+}
+```
+
+أضف الدوال:
+
+```kotlin
+// ============ Section 3 ============
+fun submitSection3Answer(teamId: Int, otherTeamId: Int, questionId: Int, isCorrect: Boolean) {
+    val s3 = _state.value.section3
+    viewModelScope.launch {
+        _state.update { it.copy(isBusy = true) }
+        submit3(dayId, questionId, teamId, otherTeamId, isCorrect)
+            .onSuccess {
+                val isTeamA = s3.teamA?.id == teamId
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        section3 = it.section3.copy(
+                            teamAAnswered = it.section3.teamAAnswered || isTeamA,
+                            teamBAnswered = it.section3.teamBAnswered || !isTeamA,
+                            step = if (isTeamA) S3Step.ANSWER_TEAM_B else S3Step.DONE
+                        )
+                    )
+                }
+            }
+            .onFailure { e ->
+                _state.update { it.copy(isBusy = false) }
+                _events.send(WizardEvent.Error(e.message ?: "فشل"))
+            }
+    }
+}
+
+fun finishSection3() = advanceToSection(4)
+
+// ============ Section 4 ============
+fun selectSection4Question(q: Question) = _state.update {
+    it.copy(section4 = it.section4.copy(selectedQuestion = q))
+}
+fun selectSection4Team(t: Team) = _state.update {
+    it.copy(section4 = it.section4.copy(selectedTeam = t))
+}
+fun submitSection4(isCorrect: Boolean) {
+    val s4 = _state.value.section4
+    val q = s4.selectedQuestion ?: return
+    val t = s4.selectedTeam ?: return
+    viewModelScope.launch {
+        _state.update { it.copy(isBusy = true) }
+        submit4(dayId, q.id, t.id, isCorrect)
+            .onSuccess {
+                _state.update {
+                    it.copy(isBusy = false, section4 = it.section4.copy(isSubmitted = true))
+                }
+            }
+            .onFailure { e ->
+                _state.update { it.copy(isBusy = false) }
+                _events.send(WizardEvent.Error(e.message ?: "فشل"))
+            }
+    }
+}
+fun finishSection4() = advanceToSection(5)
+
+// ============ Section 5 ============
+fun setSection5Answer(questionId: Int, isCorrect: Boolean) {
+    val s5 = _state.value.section5
+    _state.update {
+        if (s5.currentTeam == S5Team.TEAM_A) {
+            it.copy(section5 = it.section5.copy(
+                teamAAnswers = it.section5.teamAAnswers + (questionId to isCorrect)
+            ))
+        } else {
+            it.copy(section5 = it.section5.copy(
+                teamBAnswers = it.section5.teamBAnswers + (questionId to isCorrect)
+            ))
+        }
+    }
+}
+fun submitSection5CurrentTeam() {
+    val s5 = _state.value.section5
+    val team = if (s5.currentTeam == S5Team.TEAM_A) s5.teamA else s5.teamB
+    val answers = if (s5.currentTeam == S5Team.TEAM_A) s5.teamAAnswers else s5.teamBAnswers
+    if (team == null || answers.isEmpty()) return
+
+    viewModelScope.launch {
+        _state.update { it.copy(isBusy = true) }
+        submit5(dayId, team.id, answers)
+            .onSuccess {
+                val next = if (s5.currentTeam == S5Team.TEAM_A) S5Team.TEAM_B else S5Team.DONE
+                _state.update {
+                    it.copy(isBusy = false, section5 = it.section5.copy(currentTeam = next))
+                }
+            }
+            .onFailure { e ->
+                _state.update { it.copy(isBusy = false) }
+                _events.send(WizardEvent.Error(e.message ?: "فشل"))
+            }
+    }
+}
+fun finishSection5() = advanceToSection(6)
+
+// ============ Section 6 ============
+fun setSection6FirstTeam(t: Team) = _state.update {
+    it.copy(section6 = it.section6.copy(firstTeam = t))
+}
+fun setSection6FirstCorrect(b: Boolean) = _state.update {
+    it.copy(section6 = it.section6.copy(firstCorrect = b))
+}
+fun setSection6SecondCorrect(b: Boolean) = _state.update {
+    it.copy(section6 = it.section6.copy(secondCorrect = b))
+}
+fun submitSection6() {
+    val s6 = _state.value.section6
+    val first = s6.firstTeam ?: return
+    val second = if (s6.teamA?.id == first.id) s6.teamB else s6.teamA
+    val fCorrect = s6.firstCorrect ?: return
+    val sCorrect = s6.secondCorrect ?: return
+    val q = s6.question ?: return
+
+    viewModelScope.launch {
+        _state.update { it.copy(isBusy = true) }
+        submit6(dayId, q.id, first.id, fCorrect, second!!.id, sCorrect)
+            .onSuccess {
+                _state.update {
+                    it.copy(isBusy = false, section6 = it.section6.copy(isSubmitted = true))
+                }
+            }
+            .onFailure { e ->
+                _state.update { it.copy(isBusy = false) }
+                _events.send(WizardEvent.Error(e.message ?: "فشل"))
+            }
+    }
+}
+fun finishSection6() = advanceToSection(7)
+```
+
+حقن UseCases في constructor:
+
+```kotlin
+private val submit3: SubmitSection3AnswerUseCase,
+private val submit4: SubmitSection4AnswerUseCase,
+private val submit5: SubmitSection5BatchUseCase,
+private val submit6: SubmitSection6ResultUseCase,
+```
+
+---
+
+🗂️ 7. الشاشات الأربع
+
+📄 presentation/screens/session/sections/Section3View.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.session.sections
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.ramadan.quiz.domain.model.Question
+import com.ramadan.quiz.domain.model.Team
+import com.ramadan.quiz.presentation.screens.session.S3Step
+import com.ramadan.quiz.presentation.screens.session.Section3State
+
+@Composable
+fun Section3View(
+    state: Section3State,
+    isBusy: Boolean,
+    onSubmit: (Int, Int, Int, Boolean) -> Unit,
+    onNext: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("الفقرة 3 — تخمين", style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.primary)
+        Text("صحيح: +3 • خاطئ: نقل 3 نقاط للفريق الآخر",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(16.dp))
+
+        when (state.step) {
+            S3Step.ANSWER_TEAM_A -> state.teamAQuestion?.let { q ->
+                TeamGuessPanel(state.teamA, q, isBusy) { correct ->
+                    onSubmit(state.teamA!!.id, state.teamB!!.id, q.id, correct)
+                }
+            }
+            S3Step.ANSWER_TEAM_B -> state.teamBQuestion?.let { q ->
+                TeamGuessPanel(state.teamB, q, isBusy) { correct ->
+                    onSubmit(state.teamB!!.id, state.teamA!!.id, q.id, correct)
+                }
+            }
+            S3Step.DONE -> {
+                Text("✓ انتهت الفقرة 3", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.height(16.dp))
+                Button(onClick = onNext, modifier = Modifier.fillMaxWidth()) {
+                    Text("الفقرة 4 →")
+                }
+            }
+            else -> Unit
+        }
+    }
+}
+
+@Composable
+private fun TeamGuessPanel(
+    team: Team?,
+    question: Question,
+    isBusy: Boolean,
+    onSubmit: (Boolean) -> Unit
+) {
+    if (team == null) return
+    Card(colors = CardDefaults.cardColors(
+        containerColor = MaterialTheme.colorScheme.secondaryContainer
+    )) {
+        Column(Modifier.padding(16.dp)) {
+            Text("الفريق: ${team.name}", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            Text("السؤال: ${question.text}", style = MaterialTheme.typography.bodyLarge)
+            Text("الإجابة الصحيحة: ${question.correctAnswer}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    Spacer(Modifier.height(24.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button(
+            onClick = { onSubmit(true) }, enabled = !isBusy,
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(Icons.Default.Check, null); Spacer(Modifier.width(8.dp))
+            Text("صحيح (+3)")
+        }
+        Button(
+            onClick = { onSubmit(false) }, enabled = !isBusy,
+            modifier = Modifier.weight(1f),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.error
+            )
+        ) {
+            Icon(Icons.Default.Close, null); Spacer(Modifier.width(8.dp))
+            Text("خاطئ (نقل)")
+        }
+    }
+}
+```
+
+📄 presentation/screens/session/sections/Section4View.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.session.sections
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.ramadan.quiz.domain.model.Question
+import com.ramadan.quiz.domain.model.Team
+import com.ramadan.quiz.presentation.screens.session.Section4State
+
+@Composable
+fun Section4View(
+    state: Section4State,
+    isBusy: Boolean,
+    onSelectQuestion: (Question) -> Unit,
+    onSelectTeam: (Team) -> Unit,
+    onSubmit: (Boolean) -> Unit,
+    onNext: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("الفقرة 4 — حرة/جماعية", style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(16.dp))
+
+        if (state.isSubmitted) {
+            Text("✓ انتهت الفقرة 4", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = onNext, modifier = Modifier.fillMaxWidth()) {
+                Text("الفقرة 5 →")
+            }
+        } else {
+            Text("1. اختر فريقًا:", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                state.teams.forEach { t ->
+                    FilterChip(
+                        selected = state.selectedTeam?.id == t.id,
+                        onClick = { onSelectTeam(t) },
+                        label = { Text(t.name) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Text("2. اختر سؤالًا:", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(state.questions, key = { it.id }) { q ->
+                    Card(
+                        onClick = { onSelectQuestion(q) },
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (state.selectedQuestion?.id == q.id)
+                                MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(q.text)
+                            Text("الإجابة: ${q.correctAnswer} • ${q.points} نقطة",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { onSubmit(true) },
+                    enabled = !isBusy && state.selectedTeam != null && state.selectedQuestion != null,
+                    modifier = Modifier.weight(1f)
+                ) { Text("✓ صحيح (${state.selectedQuestion?.points ?: 0})") }
+                Button(
+                    onClick = { onSubmit(false) },
+                    enabled = !isBusy && state.selectedTeam != null && state.selectedQuestion != null,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("✗ خطأ (-1)") }
+            }
+        }
+    }
+}
+```
+
+📄 presentation/screens/session/sections/Section5View.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.session.sections
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.ramadan.quiz.domain.model.Question
+import com.ramadan.quiz.presentation.screens.session.S5Team
+import com.ramadan.quiz.presentation.screens.session.Section5State
+
+@Composable
+fun Section5View(
+    state: Section5State,
+    isBusy: Boolean,
+    onSetAnswer: (Int, Boolean) -> Unit,
+    onSubmitTeam: () -> Unit,
+    onNext: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("الفقرة 5 — صح/خطأ", style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.primary)
+        Text("+1 لكل إجابة صحيحة (بدون خصم على الخطأ)",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(16.dp))
+
+        when (state.currentTeam) {
+            S5Team.TEAM_A, S5Team.TEAM_B -> {
+                val team = if (state.currentTeam == S5Team.TEAM_A) state.teamA else state.teamB
+                val answers = if (state.currentTeam == S5Team.TEAM_A)
+                    state.teamAAnswers else state.teamBAnswers
+                Text("الفريق: ${team?.name}", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(state.statements, key = { it.id }) { q ->
+                        StatementRow(q, answers[q.id], isBusy) { correct ->
+                            onSetAnswer(q.id, correct)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = onSubmitTeam,
+                    enabled = !isBusy && answers.size == state.statements.size,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("حفظ إجابات ${team?.name} (${answers.size}/${state.statements.size})")
+                }
+            }
+            S5Team.DONE -> {
+                Text("✓ انتهت الفقرة 5", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.height(16.dp))
+                Button(onClick = onNext, modifier = Modifier.fillMaxWidth()) {
+                    Text("الفقرة 6 →")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatementRow(
+    q: Question,
+    current: Boolean?,
+    isBusy: Boolean,
+    onSet: (Boolean) -> Unit
+) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            Text(q.text, style = MaterialTheme.typography.bodyLarge)
+            Text("الإجابة الصحيحة: ${q.correctAnswer}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = current == true,
+                    onClick = { onSet(true) },
+                    enabled = !isBusy,
+                    label = { Text("✓ صحيح") }
+                )
+                FilterChip(
+                    selected = current == false,
+                    onClick = { onSet(false) },
+                    enabled = !isBusy,
+                    label = { Text("✗ خطأ") }
+                )
+            }
+        }
+    }
+}
+```
+
+📄 presentation/screens/session/sections/Section6View.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.session.sections
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.ramadan.quiz.presentation.screens.session.Section6State
+
+@Composable
+fun Section6View(
+    state: Section6State,
+    isBusy: Boolean,
+    onSetFirstTeam: (com.ramadan.quiz.domain.model.Team) -> Unit,
+    onSetFirstCorrect: (Boolean) -> Unit,
+    onSetSecondCorrect: (Boolean) -> Unit,
+    onSubmit: () -> Unit,
+    onNext: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("الفقرة 6 — ترتيب", style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.primary)
+        Text("أول صحيح: +6 • ثاني صحيح: +5 • خطأ: 0",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(16.dp))
+
+        if (state.isSubmitted) {
+            Text("✓ انتهت الفقرة 6", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = onNext, modifier = Modifier.fillMaxWidth()) {
+                Text("الفقرة 7 →")
+            }
+        } else {
+            state.question?.let { q ->
+                Card(colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer
+                )) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text("السؤال: ${q.text}", style = MaterialTheme.typography.bodyLarge)
+                        Text("الإجابة الصحيحة: ${q.correctAnswer}",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+
+            Text("1. من سلّم أولًا؟", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOfNotNull(state.teamA, state.teamB).forEach { t ->
+                    FilterChip(
+                        selected = state.firstTeam?.id == t.id,
+                        onClick = { onSetFirstTeam(t) },
+                        label = { Text(t.name) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+
+            Text("2. هل إجابة الأول صحيحة؟", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = state.firstCorrect == true,
+                    onClick = { onSetFirstCorrect(true) },
+                    label = { Text("✓ صحيح (+6)") }
+                )
+                FilterChip(
+                    selected = state.firstCorrect == false,
+                    onClick = { onSetFirstCorrect(false) },
+                    label = { Text("✗ خطأ") }
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+
+            Text("3. هل إجابة الثاني صحيحة؟", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = state.secondCorrect == true,
+                    onClick = { onSetSecondCorrect(true) },
+                    label = { Text("✓ صحيح (+5)") }
+                )
+                FilterChip(
+                    selected = state.secondCorrect == false,
+                    onClick = { onSetSecondCorrect(false) },
+                    label = { Text("✗ خطأ") }
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Button(
+                onClick = onSubmit,
+                enabled = !isBusy && state.firstTeam != null &&
+                          state.firstCorrect != null && state.secondCorrect != null,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("تسجيل النتيجة") }
+        }
+    }
+}
+```
+
+---
+
+🗂️ 8. تحديث SessionWizardScreen.kt — إضافة الفروع
+
+داخل when (state.currentSection)، استبدل else -> PlaceholderSection(...) بـ:
+
+```kotlin
+3 -> Section3View(
+    state = state.section3,
+    isBusy = state.isBusy,
+    onSubmit = viewModel::submitSection3Answer,
+    onNext = viewModel::finishSection3
+)
+4 -> Section4View(
+    state = state.section4,
+    isBusy = state.isBusy,
+    onSelectQuestion = viewModel::selectSection4Question,
+    onSelectTeam = viewModel::selectSection4Team,
+    onSubmit = viewModel::submitSection4,
+    onNext = viewModel::finishSection4
+)
+5 -> Section5View(
+    state = state.section5,
+    isBusy = state.isBusy,
+    onSetAnswer = viewModel::setSection5Answer,
+    onSubmitTeam = viewModel::submitSection5CurrentTeam,
+    onNext = viewModel::finishSection5
+)
+6 -> Section6View(
+    state = state.section6,
+    isBusy = state.isBusy,
+    onSetFirstTeam = viewModel::setSection6FirstTeam,
+    onSetFirstCorrect = viewModel::setSection6FirstCorrect,
+    onSetSecondCorrect = viewModel::setSection6SecondCorrect,
+    onSubmit = viewModel::submitSection6,
+    onNext = viewModel::finishSection6
+)
+else -> PlaceholderSection(
+    sectionNumber = state.currentSection,
+    onNext = {
+        if (state.currentSection == 9) onFinishDay(state.dayId)
+        else viewModel.nextSection()
+    }
+)
+```
+
+وأضف الاستيرادات المقابلة.
+
+---
+
+✅ خطوات التحقق
+
+1. Build → Make Project — يجب أن ينجح.
+2. Run ▶️ وانتقل إلى الجلسة.
+3. السيناريو:
+   · فقرة 3: ستظهر الفريق الأول بسؤاله → اضغط صحيح → تنتقل للفريق الثاني → اضغط خطأ → لاحظ في قاعدة البيانات أن transfers سُجّل وأن النقاط انتقلت.
+   · فقرة 4: اختر فريقًا → اختر سؤالًا → ✓/✗ → عرض "انتهت".
+   · فقرة 5: الفريق الأول يجيب على كل عبارة → حفظ → الفريق الثاني → حفظ → انتهت.
+   · فقرة 6: اختر من سلّم أولًا → صحة الأول → صحة الثاني → سجّل → لاحظ في order_submissions وأن أول صحيح حصل على +6.
+   · تراجع بعد أي فقرة → يعكس كل شيء.
+4. تحقق من قاعدة البيانات (App Inspection → Database Inspector) بعد الجلسة:
+   · transfers يحتوي سطرًا لكل تخمين خاطئ.
+   · order_submissions يحتوي سطرين للفقرة 6.
+   · score_transactions يحتوي الحركات الصحيحة.
+
+---
+
+📊 ما تم إنجازه
+
+العنصر الحالة
+✅ Migration v3→v4 (transfers, order_submissions) جاهز
+✅ TransferDao + OrderSubmissionDao + Mappers جاهز
+✅ ScoringRules محدّث لكل الفقرات 3-6 جاهز
+✅ SubmitSection3AnswerUseCase (نقل عند الخطأ) جاهز
+✅ SubmitSection4AnswerUseCase (نقاط من السؤال) جاهز
+✅ SubmitSection5BatchUseCase (دفعة ذرية) جاهز
+✅ SubmitSection6ResultUseCase (+6/+5) جاهز
+✅ SessionWizardViewModel محدّث بالكامل جاهز
+✅ Section3View (تخمين) جاهز
+✅ Section4View (حرة) جاهز
+✅ Section5View (صح/خطأ) جاهز
+✅ Section6View (ترتيب) جاهز
+✅ Undo يعكس الفقرات 3-6 جاهز
+
+---
+
+🎯 المرحلة القادمة (7)
+
+لوحة النتائج + التصدير:
+
+· شاشة الترتيب العام (تراكمي): الفرق + المتسابقون.
+· شاشة نتائج يوم محدد: تفصيل كل فقرة.
+· تصدير PDF عبر iText.
+· تصدير Excel عبر POI.
+· النسخ الاحتياطي: تصدير/استيراد قاعدة البيانات.
+· إعدادات (عدد المتسابقين، إعادة تعيين).
+
+نفّذ المرحلة 6 الآن وأخبرني:
+
+· ✅ "الفقرات 3-6 تعمل والنقاط صحيحة (تحويل/مكافأة/خصم)" → نبدأ المرحلة 7
+· ⚠️ "خطأ في كذا" → أرسل التفاصيل وسأحله

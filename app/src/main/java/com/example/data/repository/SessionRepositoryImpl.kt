@@ -1,0 +1,393 @@
+package com.example.data.repository
+
+import androidx.room.withTransaction
+import com.example.data.local.dao.OrderSubmissionDao
+import com.example.data.local.dao.QuestionDao
+import com.example.data.local.dao.ScoreTransactionDao
+import com.example.data.local.dao.SessionAnswerDao
+import com.example.data.local.dao.TransferDao
+import com.example.data.local.db.AppDatabase
+import com.example.data.local.entity.OrderSubmissionEntity
+import com.example.data.local.entity.SessionAnswerEntity
+import com.example.data.mapper.SessionAnswerMapper
+import com.example.data.mapper.toDomain
+import com.example.data.mapper.toEntity
+import com.example.domain.model.OrderSubmission
+import com.example.domain.model.ScoreEvent
+import com.example.domain.model.ScoreResult
+import com.example.domain.model.SessionAnswer
+import com.example.domain.repository.SessionRepository
+import com.example.domain.scoring.ScoreEngine
+import com.example.domain.scoring.ScoringRules
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+class SessionRepositoryImpl(
+    private val db: AppDatabase,
+    private val sessionAnswerDao: SessionAnswerDao,
+    private val orderSubmissionDao: OrderSubmissionDao,
+    private val scoreTransactionDao: ScoreTransactionDao,
+    private val scoreEngine: ScoreEngine,
+    private val mapper: SessionAnswerMapper = SessionAnswerMapper(),
+    private val questionDao: QuestionDao = db.questionDao(),
+    private val transferDao: TransferDao = db.transferDao()
+) : SessionRepository {
+
+    override fun observeAnswersByDay(dayId: Int): Flow<List<SessionAnswer>> =
+        sessionAnswerDao.observeByDay(dayId).map { list -> list.map(mapper::toDomain) }
+
+    override fun observeAnswersByDayAndSection(dayId: Int, sectionId: Int): Flow<List<SessionAnswer>> =
+        sessionAnswerDao.observeByDayAndSection(dayId, sectionId).map { list -> list.map(mapper::toDomain) }
+
+    override suspend fun getLastAnswer(dayId: Int): SessionAnswer? =
+        sessionAnswerDao.getLastForDay(dayId)?.let(mapper::toDomain)
+
+    override suspend fun getAnsweredContestantsInSection2(dayId: Int): Set<Int> =
+        sessionAnswerDao.getAnsweredContestantsInSection2(dayId).toSet()
+
+    override suspend fun recordAnswer(answer: SessionAnswer): Long =
+        sessionAnswerDao.insert(mapper.toEntity(answer))
+
+    override suspend fun submitAnswerWithScore(
+        dayId: Int,
+        sectionId: Int,
+        questionId: Int,
+        contestantId: Int?,
+        teamId: Int?,
+        isCorrect: Boolean,
+        points: Int,
+        penalty: Int,
+        reason: String
+    ): Long = db.withTransaction {
+        val answerId = sessionAnswerDao.insert(
+            SessionAnswerEntity(
+                dayId = dayId,
+                sectionId = sectionId,
+                questionId = questionId,
+                teamId = teamId,
+                contestantId = contestantId,
+                isCorrect = isCorrect,
+                pointsAwarded = if (isCorrect) points else penalty
+            )
+        )
+
+        val event = if (isCorrect) {
+            ScoreEvent.CorrectAnswer(
+                dayId = dayId,
+                sectionId = sectionId,
+                questionId = questionId,
+                contestantId = contestantId,
+                teamId = teamId,
+                points = points,
+                reason = reason,
+                relatedAnswerId = answerId
+            )
+        } else {
+            ScoreEvent.WrongAnswer(
+                dayId = dayId,
+                sectionId = sectionId,
+                questionId = questionId,
+                contestantId = contestantId,
+                teamId = teamId,
+                penalty = penalty,
+                reason = reason,
+                relatedAnswerId = answerId
+            )
+        }
+
+        when (val result = scoreEngine.apply(event)) {
+            is ScoreResult.Failure -> error(result.message)
+            is ScoreResult.Success -> answerId
+        }
+    }
+
+    override suspend fun submitSection3Answer(
+        dayId: Int,
+        questionId: Int,
+        answeringTeamId: Int,
+        otherTeamId: Int,
+        isCorrect: Boolean
+    ): Long = db.withTransaction {
+        require(answeringTeamId != otherTeamId) { "يجب اختيار فريقين مختلفين" }
+
+        val answerId = sessionAnswerDao.insert(
+            SessionAnswerEntity(
+                dayId = dayId,
+                sectionId = 3,
+                questionId = questionId,
+                teamId = answeringTeamId,
+                contestantId = null,
+                isCorrect = isCorrect,
+                pointsAwarded = if (isCorrect) {
+                    ScoringRules.S3_CORRECT_POINTS
+                } else {
+                    -ScoringRules.S3_WRONG_TRANSFER_POINTS
+                }
+            )
+        )
+
+        val event = if (isCorrect) {
+            ScoreEvent.CorrectAnswer(
+                dayId = dayId,
+                sectionId = 3,
+                questionId = questionId,
+                contestantId = null,
+                teamId = answeringTeamId,
+                points = ScoringRules.S3_CORRECT_POINTS,
+                reason = "تخمين صحيح",
+                relatedAnswerId = answerId
+            )
+        } else {
+            ScoreEvent.Transfer(
+                dayId = dayId,
+                sectionId = 3,
+                fromTeamId = answeringTeamId,
+                toTeamId = otherTeamId,
+                points = ScoringRules.S3_WRONG_TRANSFER_POINTS,
+                reason = "تخمين خاطئ — نقل نقاط",
+                relatedAnswerId = answerId
+            )
+        }
+
+        when (val result = scoreEngine.apply(event)) {
+            is ScoreResult.Failure -> error(result.message)
+            is ScoreResult.Success -> answerId
+        }
+    }
+
+    override suspend fun submitSection4Answer(
+        dayId: Int,
+        questionId: Int,
+        teamId: Int,
+        isCorrect: Boolean
+    ): Long = db.withTransaction {
+        val question = questionDao.getById(questionId)
+            ?: error("السؤال غير موجود")
+        val correctPoints = question.points.coerceAtLeast(1)
+        val awarded = if (isCorrect) correctPoints else ScoringRules.S4_DEFAULT_WRONG_PENALTY
+
+        val answerId = sessionAnswerDao.insert(
+            SessionAnswerEntity(
+                dayId = dayId,
+                sectionId = 4,
+                questionId = questionId,
+                teamId = teamId,
+                contestantId = null,
+                isCorrect = isCorrect,
+                pointsAwarded = awarded
+            )
+        )
+
+        val event = if (isCorrect) {
+            ScoreEvent.CorrectAnswer(
+                dayId = dayId,
+                sectionId = 4,
+                questionId = questionId,
+                contestantId = null,
+                teamId = teamId,
+                points = correctPoints,
+                reason = "إجابة صحيحة - فقرة 4",
+                relatedAnswerId = answerId
+            )
+        } else {
+            ScoreEvent.WrongAnswer(
+                dayId = dayId,
+                sectionId = 4,
+                questionId = questionId,
+                contestantId = null,
+                teamId = teamId,
+                penalty = ScoringRules.S4_DEFAULT_WRONG_PENALTY,
+                reason = "إجابة خاطئة - فقرة 4",
+                relatedAnswerId = answerId
+            )
+        }
+
+        when (val result = scoreEngine.apply(event)) {
+            is ScoreResult.Failure -> error(result.message)
+            is ScoreResult.Success -> answerId
+        }
+    }
+
+    override suspend fun submitSection5Batch(
+        dayId: Int,
+        teamId: Int,
+        answers: Map<Int, Boolean>
+    ): Int = db.withTransaction {
+        val existingForTeam = sessionAnswerDao.getByDayAndSection(dayId, 5)
+            .filter { it.teamId == teamId }
+            .map { it.questionId }
+            .toSet()
+
+        var correct = 0
+        answers.forEach { (qId, isCorrect) ->
+            if (qId in existingForTeam) return@forEach
+            val awarded = if (isCorrect) ScoringRules.S5_CORRECT else 0
+            val answerId = sessionAnswerDao.insert(
+                SessionAnswerEntity(
+                    dayId = dayId,
+                    sectionId = 5,
+                    questionId = qId,
+                    teamId = teamId,
+                    contestantId = null,
+                    isCorrect = isCorrect,
+                    pointsAwarded = awarded
+                )
+            )
+            if (isCorrect) {
+                when (
+                    val result = scoreEngine.apply(
+                        ScoreEvent.TeamBonus(
+                            dayId = dayId,
+                            sectionId = 5,
+                            teamId = teamId,
+                            points = ScoringRules.S5_CORRECT,
+                            reason = "صح/خطأ — إجابة صحيحة (#$qId)",
+                            relatedAnswerId = answerId
+                        )
+                    )
+                ) {
+                    is ScoreResult.Failure -> error(result.message)
+                    is ScoreResult.Success -> Unit
+                }
+                correct++
+            }
+        }
+        correct
+    }
+
+    override suspend fun submitSection6Result(
+        dayId: Int,
+        questionId: Int,
+        firstTeamId: Int,
+        firstCorrect: Boolean,
+        secondTeamId: Int,
+        secondCorrect: Boolean
+    ) {
+        require(firstTeamId != secondTeamId) { "يجب اختيار فريقين مختلفين" }
+
+        db.withTransaction {
+            val firstBonus = if (firstCorrect) ScoringRules.S6_FIRST_CORRECT_BONUS else 0
+            val firstBase = if (firstCorrect) ScoringRules.S6_FIRST_CORRECT_TEAM else 0
+            val firstTotal = firstBase + firstBonus
+            val secondTotal = if (secondCorrect) ScoringRules.S6_SECOND_CORRECT_TEAM else 0
+
+            orderSubmissionDao.insert(
+                OrderSubmissionEntity(
+                    dayId = dayId,
+                    sectionId = 6,
+                    teamId = firstTeamId,
+                    submittedOrder = listOf("الأول"),
+                    isCorrect = firstCorrect,
+                    rank = 1,
+                    pointsAwarded = firstTotal
+                )
+            )
+            orderSubmissionDao.insert(
+                OrderSubmissionEntity(
+                    dayId = dayId,
+                    sectionId = 6,
+                    teamId = secondTeamId,
+                    submittedOrder = listOf("الثاني"),
+                    isCorrect = secondCorrect,
+                    rank = 2,
+                    pointsAwarded = secondTotal
+                )
+            )
+
+            val answerFirstId = sessionAnswerDao.insert(
+                SessionAnswerEntity(
+                    dayId = dayId,
+                    sectionId = 6,
+                    questionId = questionId,
+                    teamId = firstTeamId,
+                    contestantId = null,
+                    isCorrect = firstCorrect,
+                    pointsAwarded = firstTotal
+                )
+            )
+            val answerSecondId = sessionAnswerDao.insert(
+                SessionAnswerEntity(
+                    dayId = dayId,
+                    sectionId = 6,
+                    questionId = questionId,
+                    teamId = secondTeamId,
+                    contestantId = null,
+                    isCorrect = secondCorrect,
+                    pointsAwarded = secondTotal
+                )
+            )
+
+            if (firstTotal > 0) {
+                when (
+                    val result = scoreEngine.apply(
+                        ScoreEvent.TeamBonus(
+                            dayId = dayId,
+                            sectionId = 6,
+                            teamId = firstTeamId,
+                            points = firstTotal,
+                            reason = "ترتيب — أول صحيح (+$firstBonus مكافأة)",
+                            relatedAnswerId = answerFirstId
+                        )
+                    )
+                ) {
+                    is ScoreResult.Failure -> error(result.message)
+                    is ScoreResult.Success -> Unit
+                }
+            }
+            if (secondTotal > 0) {
+                when (
+                    val result = scoreEngine.apply(
+                        ScoreEvent.TeamBonus(
+                            dayId = dayId,
+                            sectionId = 6,
+                            teamId = secondTeamId,
+                            points = secondTotal,
+                            reason = "ترتيب — ثاني صحيح",
+                            relatedAnswerId = answerSecondId
+                        )
+                    )
+                ) {
+                    is ScoreResult.Failure -> error(result.message)
+                    is ScoreResult.Success -> Unit
+                }
+            }
+        }
+    }
+
+    override suspend fun undoLastAnswer(dayId: Int): Int = db.withTransaction {
+        val last = sessionAnswerDao.getLastForDay(dayId)
+            ?: error("لا توجد إجابات للتراجع عنها")
+
+        val answersToUndo = if (last.sectionId == 6) {
+            sessionAnswerDao.getByDayAndSection(dayId, 6)
+                .filter { it.questionId == last.questionId }
+                .ifEmpty { listOf(last) }
+        } else {
+            listOf(last)
+        }
+
+        answersToUndo.forEach { target ->
+            val relatedTransactions = scoreTransactionDao.getByRelatedAnswerId(target.id)
+            relatedTransactions.forEach { tx ->
+                when (val res = scoreEngine.reverse(tx.id, "تراجع عن إجابة")) {
+                    is ScoreResult.Failure -> error(res.message)
+                    is ScoreResult.Success -> Unit
+                }
+            }
+
+            transferDao.deleteByRelatedAnswerId(target.id)
+            if (target.sectionId == 6 && target.teamId != null) {
+                orderSubmissionDao.deleteByDaySectionAndTeam(dayId, 6, target.teamId)
+            }
+
+            sessionAnswerDao.deleteById(target.id)
+        }
+        last.sectionId
+    }
+
+    override suspend fun recordOrderSubmission(submission: OrderSubmission): Long =
+        orderSubmissionDao.insert(submission.toEntity())
+
+    override fun observeOrderSubmissions(dayId: Int, sectionId: Int): Flow<List<OrderSubmission>> =
+        orderSubmissionDao.observeByDayAndSection(dayId, sectionId).map { list -> list.map { it.toDomain() } }
+}

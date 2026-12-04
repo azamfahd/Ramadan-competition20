@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">المسابقة الرمضانية</string>
+    <string name="app_subtitle">إدارة شاملة للمسابقة اليومية والفرق والفقرات التسع</string>
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_teams">الفرق</string>
+    <string name="nav_days">الأيام</string>
+    <string name="nav_questions">الأسئلة</string>
+    <string name="nav_leaderboard">الترتيب</string>
+    <string name="nav_settings">الإعدادات</string>
+    <string name="back">رجوع</string>
+    <string name="add">إضافة</string>
+    <string name="save">حفظ</string>
+    <string name="cancel">إلغاء</string>
+    <string name="delete">حذف</string>
+    <string name="confirm">تأكيد</string>
+    <string name="points_suffix">نقطة</string>
+</resources>

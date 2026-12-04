@@ -1,0 +1,1150 @@
+🎯 المرحلة 2 — محرك النقاط (Score Engine) + الاختبارات
+
+📋 ملخص المرحلة
+
+هذه أهم مرحلة في المشروع كله. محرك النقاط هو الجزء الذي يضمن صحة كل نقطة تُمنح. جميع الفقرات التسع لاحقًا ستكون مجرد واجهات تستدعي ScoreEngine.apply(event). إذا كان هذا صحيحًا، فكل ما بعده صحيح.
+
+ما ستنجزه:
+
+· طبقة Domain كاملة (نماذج نقية لا تعرف Android).
+· ScoreEvent — كل الأحداث الممكنة.
+· ScoreEngine — الواجهة (Write operations).
+· ScoreEngineImpl — التنفيذ داخل معاملة واحدة.
+· ScoreRepository — واجهة القراءة (Read operations).
+· اختبارات شاملة (> 90% تغطية للمحرك).
+
+---
+
+✅ Pre-Check — تحقق قبل البدء
+
+بما أنك قلت "طبقة البيانات وقاعدة Room والمنطق الأساسي" تم إنجازها، أكد من وجود هذه الملفات (إن لم تكن موجودة، أنشئها كما في المخطط):
+
+☐ data/local/entity/TeamEntity.kt + ScoreTransactionEntity.kt + ContestantEntity.kt
+☐ data/local/dao/TeamDao.kt + ScoreTransactionDao.kt + ContestantDao.kt
+☐ data/local/db/AppDatabase.kt
+☐ domain/model/Team.kt + Contestant.kt + Day.kt + Question.kt + Section.kt + Axis.kt + SessionAnswer.kt + ScoreTransaction.kt + Transfer.kt + OrderSubmission.kt
+☐ di/DatabaseModule.kt
+
+إذا كانت أي من هذه الملفات ناقصة أو مختلفة عن المخطط، أرسل لي محتواها وسأعدّل الكود الجديد ليتوافق معها.
+
+---
+
+📁 الملفات الجديدة (بالترتيب)
+
+1️⃣ domain/model/DayStatus.kt
+
+المسار: app/src/main/java/com/ramadan/quiz/domain/model/DayStatus.kt
+
+```kotlin
+package com.ramadan.quiz.domain.model
+
+enum class DayStatus {
+    PENDING,        // لم تبدأ
+    IN_PROGRESS,    // جارية الآن
+    FINISHED        // انتهت
+}
+```
+
+---
+
+2️⃣ domain/model/SectionType.kt
+
+المسار: app/src/main/java/com/ramadan/quiz/domain/model/SectionType.kt
+
+```kotlin
+package com.ramadan.quiz.domain.model
+
+/**
+ * أنواع الفقرات التسع في المسابقة.
+ * يُستخدم للتمييز بين طرق حساب النقاط في كل فقرة.
+ */
+enum class SectionType {
+    COLLECTIVE,         // 1. جماعية
+    INDIVIDUAL,         // 2. فردية
+    GUESS,              // 3. تخمين
+    SECTION_4,          // 4. (حسب النص)
+    TRUE_FALSE,         // 5. صح/خطأ
+    ORDER,              // 6. ترتيب الإجابات
+    SECTION_7,          // 7.
+    SECTION_8,          // 8.
+    SECTION_9           // 9.
+}
+```
+
+---
+
+3️⃣ domain/model/Section.kt
+
+```kotlin
+package com.ramadan.quiz.domain.model
+
+data class Section(
+    val id: Int,
+    val name: String,
+    val type: SectionType
+)
+```
+
+---
+
+4️⃣ domain/model/LeaderboardEntry.kt
+
+```kotlin
+package com.ramadan.quiz.domain.model
+
+/**
+ * صف واحد في لوحة النتائج.
+ */
+data class LeaderboardEntry(
+    val rank: Int,
+    val teamId: Int?,
+    val contestantId: Int?,
+    val name: String,
+    val totalPoints: Int
+)
+```
+
+---
+
+5️⃣ domain/model/ScoreResult.kt ⭐
+
+المسار: app/src/main/java/com/ramadan/quiz/domain/model/ScoreResult.kt
+
+```kotlin
+package com.ramadan.quiz.domain.model
+
+/**
+ * نتيجة عملية على محرك النقاط.
+ */
+sealed class ScoreResult {
+    /**
+     * نجحت العملية، وتم إنشاء هذه الحركات.
+     */
+    data class Success(
+        val transactions: List<ScoreTransaction>
+    ) : ScoreResult() {
+        val totalDelta: Int get() = transactions.sumOf { it.delta }
+    }
+
+    /**
+     * فشلت العملية — لم يُسجَّل أي شيء في قاعدة البيانات.
+     */
+    data class Failure(
+        val message: String,
+        val cause: Throwable? = null
+    ) : ScoreResult()
+}
+```
+
+---
+
+6️⃣ domain/model/ScoreEvent.kt ⭐⭐
+
+المسار: app/src/main/java/com/ramadan/quiz/domain/model/ScoreEvent.kt
+
+```kotlin
+package com.ramadan.quiz.domain.model
+
+/**
+ * كل حدث يمكن أن يغيّر النقاط في المسابقة.
+ * محرك النقاط يستقبل حدثًا، ويحوّله إلى حركة (أو أكثر) في جدول score_transactions.
+ *
+ * قاعدة ذهبية: لا تُعدّل النقاط من الواجهة مباشرة أبدًا — كل شيء يمر من هنا.
+ */
+sealed class ScoreEvent {
+
+    abstract val dayId: Int
+    abstract val sectionId: Int
+
+    // ============================================================
+    // 1. إجابة صحيحة
+    //    - يمنح نقاطًا للمتسابق (إن وُجد) وللفريق (إن وُجد)
+    // ============================================================
+    data class CorrectAnswer(
+        override val dayId: Int,
+        override val sectionId: Int,
+        val questionId: Int,
+        val contestantId: Int?,        // null إذا كانت الإجابة جماعية
+        val teamId: Int?,              // null إذا لم تُمنح نقاط للفريق
+        val points: Int,               // يجب أن يكون موجبًا
+        val reason: String,
+        val relatedAnswerId: Long? = null
+    ) : ScoreEvent()
+
+    // ============================================================
+    // 2. إجابة خاطئة
+    //    - يخصم من المتسابق والفريق
+    // ============================================================
+    data class WrongAnswer(
+        override val dayId: Int,
+        override val sectionId: Int,
+        val questionId: Int,
+        val contestantId: Int?,
+        val teamId: Int?,
+        val penalty: Int,              // يجب أن يكون سالبًا
+        val reason: String,
+        val relatedAnswerId: Long? = null
+    ) : ScoreEvent()
+
+    // ============================================================
+    // 3. مكافأة/عقوبة على مستوى الفريق فقط
+    //    (مثل: أجاب الجميع → +10 للفريق)
+    // ============================================================
+    data class TeamBonus(
+        override val dayId: Int,
+        override val sectionId: Int,
+        val teamId: Int,
+        val points: Int,               // موجب (مكافأة) أو سالب (عقوبة)
+        val reason: String
+    ) : ScoreEvent()
+
+    // ============================================================
+    // 4. تحويل نقاط بين فريقين
+    //    (الفقرة 3 — التخمين الخاطئ ينقل النقاط)
+    // ============================================================
+    data class Transfer(
+        override val dayId: Int,
+        override val sectionId: Int,
+        val fromTeamId: Int,
+        val toTeamId: Int,
+        val points: Int,               // يجب أن يكون موجبًا
+        val reason: String
+    ) : ScoreEvent()
+
+    // ============================================================
+    // 5. تعديل يدوي (حالات استثنائية)
+    // ============================================================
+    data class ManualAdjustment(
+        override val dayId: Int,
+        override val sectionId: Int,
+        val teamId: Int?,
+        val contestantId: Int?,
+        val delta: Int,                // موجب أو سالب
+        val reason: String
+    ) : ScoreEvent() {
+        init {
+            require(teamId != null || contestantId != null) {
+                "ManualAdjustment يحتاج teamId أو contestantId على الأقل"
+            }
+        }
+    }
+}
+```
+
+---
+
+7️⃣ domain/scoring/ScoringRules.kt ⭐
+
+المسار: app/src/main/java/com/ramadan/quiz/domain/scoring/ScoringRules.kt
+
+```kotlin
+package com.ramadan.quiz.domain.scoring
+
+/**
+ * كل ثوابت النقاط في مكان واحد.
+ *
+ * ⚠️ إذا تغيّرت قاعدة، يُعدَّل هنا فقط. لا تُكتب أرقام سحرية في أي مكان آخر.
+ * كل التغييرات يجب أن تنعكس أيضًا في SCORING_RULES.md.
+ */
+object ScoringRules {
+
+    // ============================================================
+    // الفقرة 1 — جماعية
+    // ============================================================
+    const val S1_CORRECT_CONTESTANT = 2
+    const val S1_CORRECT_TEAM = 2
+    const val S1_WRONG_CONTESTANT = -1
+    const val S1_WRONG_TEAM = -1
+    const val S1_ALL_ANSWERED_TEAM_BONUS = 10
+    const val S1_NONE_ANSWERED_TEAM_PENALTY = -5
+
+    // ============================================================
+    // الفقرة 2 — فردية
+    // ============================================================
+    const val S2_CORRECT_CONTESTANT = 1
+    const val S2_CORRECT_TEAM = 1
+    const val S2_WRONG_CONTESTANT = -1
+    const val S2_WRONG_TEAM = -1
+    const val S2_FULL_SESSION_BONUS = 4
+    const val S2_FULL_SESSION_PENALTY = -3
+
+    // ============================================================
+    // الفقرة 3 — تخمين
+    // ============================================================
+    const val S3_CORRECT_POINTS = 3
+    const val S3_WRONG_TRANSFER_POINTS = 3
+
+    // ============================================================
+    // الفقرة 5 — صح/خطأ
+    // ============================================================
+    const val S5_CORRECT = 1
+    // لا يوجد خصم على الخطأ حاليًا (قرار مبدئي، عدّله عند الحاجة)
+
+    // ============================================================
+    // الفقرة 6 — ترتيب الإجابات
+    // ============================================================
+    const val S6_FIRST_CORRECT_TEAM = 5
+    const val S6_FIRST_CORRECT_BONUS = 1
+
+    // ============================================================
+    // عام
+    // ============================================================
+    const val UNDO_REASON_PREFIX = "تراجع: "
+}
+```
+
+---
+
+8️⃣ domain/scoring/ScoreEngine.kt
+
+المسار: app/src/main/java/com/ramadan/quiz/domain/scoring/ScoreEngine.kt
+
+```kotlin
+package com.ramadan.quiz.domain.scoring
+
+import com.ramadan.quiz.domain.model.ScoreEvent
+import com.ramadan.quiz.domain.model.ScoreResult
+
+/**
+ * محرك النقاط — الواجهة الرسمية لتعديل النقاط.
+ *
+ * المسؤوليات:
+ *  1. تحويل ScoreEvent إلى حركات (transactions).
+ *  2. تنفيذ كل شيء داخل معاملة واحدة (all-or-nothing).
+ *  3. تحديث إجماليات الفرق والمتسابقين.
+ *  4. دعم التراجع (reverse) دون حذف السجل.
+ *
+ * ⚠️ لا تُستخدم هذه الواجهة للقراءة. استخدم ScoreRepository للقراءة.
+ */
+interface ScoreEngine {
+
+    /**
+     * يطبّق الحدث ويسجّله.
+     * @return Success مع الحركات المنشأة، أو Failure إذا فشل شيء.
+     */
+    suspend fun apply(event: ScoreEvent): ScoreResult
+
+    /**
+     * يعكس حركة سابقة (لا يحذفها).
+     * ينشئ حركة جديدة بقيمة معاكسة، ويضع علامة isReversed على الأصلية.
+     */
+    suspend fun reverse(
+        transactionId: Long,
+        reason: String = "تراجع يدوي"
+    ): ScoreResult
+}
+```
+
+---
+
+9️⃣ domain/scoring/ScoreEngineImpl.kt ⭐⭐⭐ (القلب)
+
+المسار: app/src/main/java/com/ramadan/quiz/domain/scoring/ScoreEngineImpl.kt
+
+```kotlin
+package com.ramadan.quiz.domain.scoring
+
+import androidx.room.withTransaction
+import com.ramadan.quiz.data.local.dao.ContestantDao
+import com.ramadan.quiz.data.local.dao.ScoreTransactionDao
+import com.ramadan.quiz.data.local.dao.TeamDao
+import com.ramadan.quiz.data.local.db.AppDatabase
+import com.ramadan.quiz.data.local.entity.ScoreTransactionEntity
+import com.ramadan.quiz.data.mapper.ScoreTransactionMapper
+import com.ramadan.quiz.domain.model.ScoreEvent
+import com.ramadan.quiz.domain.model.ScoreResult
+import com.ramadan.quiz.domain.model.ScoreTransaction
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class ScoreEngineImpl @Inject constructor(
+    private val db: AppDatabase,
+    private val scoreDao: ScoreTransactionDao,
+    private val teamDao: TeamDao,
+    private val contestantDao: ContestantDao,
+    private val mapper: ScoreTransactionMapper
+) : ScoreEngine {
+
+    // ============================================================
+    // apply() — العملية الرئيسية
+    // ============================================================
+    override suspend fun apply(event: ScoreEvent): ScoreResult {
+        return try {
+            db.withTransaction {
+                // 1. تحويل الحدث إلى قائمة حركات
+                val entities = event.toEntities()
+
+                // 2. إدراج كل حركة
+                val inserted = entities.map { entity ->
+                    val id = scoreDao.insert(entity)
+                    entity.copy(id = id)
+                }
+
+                // 3. تحديث إجمالي كل فريق تأثر
+                inserted.mapNotNull { it.teamId }
+                    .distinct()
+                    .forEach { teamDao.recalculateTotal(it) }
+
+                // 4. تحديث إجمالي كل متسابق تأثر
+                inserted.mapNotNull { it.contestantId }
+                    .distinct()
+                    .forEach { contestantDao.recalculateTotal(it) }
+
+                // 5. إرجاع النتيجة
+                ScoreResult.Success(inserted.map { mapper.toDomain(it) })
+            }
+        } catch (e: Exception) {
+            ScoreResult.Failure(
+                message = e.message ?: "فشل تسجيل النقاط",
+                cause = e
+            )
+        }
+    }
+
+    // ============================================================
+    // reverse() — التراجع
+    // ============================================================
+    override suspend fun reverse(
+        transactionId: Long,
+        reason: String
+    ): ScoreResult {
+        return try {
+            db.withTransaction {
+                // 1. جلب الحركة الأصلية
+                val original = scoreDao.getById(transactionId)
+                    ?: return@withTransaction ScoreResult.Failure(
+                        "الحركة غير موجودة"
+                    )
+
+                // 2. منع التراجع المزدوج
+                if (original.isReversed) {
+                    return@withTransaction ScoreResult.Failure(
+                        "هذه الحركة تم التراجع عنها مسبقًا"
+                    )
+                }
+
+                // 3. وضع علامة على الأصلية (للحماية فقط، لا تُستثنى من الحساب)
+                scoreDao.markReversed(transactionId)
+
+                // 4. إنشاء الحركة العكسية
+                val inverseEntity = original.copy(
+                    id = 0,
+                    delta = -original.delta,
+                    reason = "${ScoringRules.UNDO_REASON_PREFIX}$reason (حركة #$transactionId)",
+                    isReversed = false,
+                    createdAt = System.currentTimeMillis()
+                )
+                val inverseId = scoreDao.insert(inverseEntity)
+
+                // 5. إعادة حساب الإجماليات
+                original.teamId?.let { teamDao.recalculateTotal(it) }
+                original.contestantId?.let { contestantDao.recalculateTotal(it) }
+
+                ScoreResult.Success(
+                    listOf(mapper.toDomain(inverseEntity.copy(id = inverseId)))
+                )
+            }
+        } catch (e: Exception) {
+            ScoreResult.Failure(
+                message = e.message ?: "فشل التراجع",
+                cause = e
+            )
+        }
+    }
+
+    // ============================================================
+    // تحويل ScoreEvent إلى قائمة Entities
+    // ============================================================
+    private fun ScoreEvent.toEntities(): List<ScoreTransactionEntity> =
+        when (this) {
+
+            // -----------------------------------------------------
+            // إجابة صحيحة → حركة للمتسابق + حركة للفريق
+            // -----------------------------------------------------
+            is ScoreEvent.CorrectAnswer -> buildList {
+                require(points > 0) { "نقاط الإجابة الصحيحة يجب أن تكون موجبة" }
+                contestantId?.let {
+                    add(
+                        ScoreTransactionEntity(
+                            dayId = dayId,
+                            sectionId = sectionId,
+                            teamId = teamId,
+                            contestantId = it,
+                            delta = points,
+                            reason = "$reason (متسابق)",
+                            relatedAnswerId = relatedAnswerId
+                        )
+                    )
+                }
+                teamId?.let {
+                    add(
+                        ScoreTransactionEntity(
+                            dayId = dayId,
+                            sectionId = sectionId,
+                            teamId = it,
+                            contestantId = null,
+                            delta = points,
+                            reason = "$reason (فريق)",
+                            relatedAnswerId = relatedAnswerId
+                        )
+                    )
+                }
+            }
+
+            // -----------------------------------------------------
+            // إجابة خاطئة → حركة للمتسابق + حركة للفريق
+            // -----------------------------------------------------
+            is ScoreEvent.WrongAnswer -> buildList {
+                require(penalty < 0) { "خصم الإجابة الخاطئة يجب أن يكون سالبًا" }
+                contestantId?.let {
+                    add(
+                        ScoreTransactionEntity(
+                            dayId = dayId,
+                            sectionId = sectionId,
+                            teamId = teamId,
+                            contestantId = it,
+                            delta = penalty,
+                            reason = "$reason (متسابق)",
+                            relatedAnswerId = relatedAnswerId
+                        )
+                    )
+                }
+                teamId?.let {
+                    add(
+                        ScoreTransactionEntity(
+                            dayId = dayId,
+                            sectionId = sectionId,
+                            teamId = it,
+                            contestantId = null,
+                            delta = penalty,
+                            reason = "$reason (فريق)",
+                            relatedAnswerId = relatedAnswerId
+                        )
+                    )
+                }
+            }
+
+            // -----------------------------------------------------
+            // مكافأة/عقوبة فريق
+            // -----------------------------------------------------
+            is ScoreEvent.TeamBonus -> listOf(
+                ScoreTransactionEntity(
+                    dayId = dayId,
+                    sectionId = sectionId,
+                    teamId = teamId,
+                    contestantId = null,
+                    delta = points,
+                    reason = reason
+                )
+            )
+
+            // -----------------------------------------------------
+            // تحويل بين فريقين → حركتان
+            // -----------------------------------------------------
+            is ScoreEvent.Transfer -> {
+                require(points > 0) { "نقاط التحويل يجب أن تكون موجبة" }
+                require(fromTeamId != toTeamId) { "لا يمكن التحويل لنفس الفريق" }
+                listOf(
+                    ScoreTransactionEntity(
+                        dayId = dayId,
+                        sectionId = sectionId,
+                        teamId = fromTeamId,
+                        contestantId = null,
+                        delta = -points,
+                        reason = "تحويل خارج: $reason"
+                    ),
+                    ScoreTransactionEntity(
+                        dayId = dayId,
+                        sectionId = sectionId,
+                        teamId = toTeamId,
+                        contestantId = null,
+                        delta = +points,
+                        reason = "تحويل داخل: $reason"
+                    )
+                )
+            }
+
+            // -----------------------------------------------------
+            // تعديل يدوي
+            // -----------------------------------------------------
+            is ScoreEvent.ManualAdjustment -> buildList {
+                contestantId?.let {
+                    add(
+                        ScoreTransactionEntity(
+                            dayId = dayId,
+                            sectionId = sectionId,
+                            teamId = teamId,
+                            contestantId = it,
+                            delta = delta,
+                            reason = "$reason (متسابق)"
+                        )
+                    )
+                }
+                // إذا كان teamId موجودًا وcontestantId موجودًا:
+                // نضيف حركة للفريق أيضًا (بفرض أن delta تُطبق على الاثنين)
+                if (teamId != null && contestantId != null) {
+                    add(
+                        ScoreTransactionEntity(
+                            dayId = dayId,
+                            sectionId = sectionId,
+                            teamId = teamId,
+                            contestantId = null,
+                            delta = delta,
+                            reason = "$reason (فريق)"
+                        )
+                    )
+                } else if (teamId != null && contestantId == null) {
+                    add(
+                        ScoreTransactionEntity(
+                            dayId = dayId,
+                            sectionId = sectionId,
+                            teamId = teamId,
+                            contestantId = null,
+                            delta = delta,
+                            reason = reason
+                        )
+                    )
+                }
+            }
+        }
+}
+```
+
+---
+
+🔟 data/mapper/ScoreTransactionMapper.kt
+
+المسار: app/src/main/java/com/ramadan/quiz/data/mapper/ScoreTransactionMapper.kt
+
+إن لم يكن موجودًا. إذا كان موجودًا، تأكد من وجود toDomain و toEntity.
+
+```kotlin
+package com.ramadan.quiz.data.mapper
+
+import com.ramadan.quiz.data.local.entity.ScoreTransactionEntity
+import com.ramadan.quiz.domain.model.ScoreTransaction
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class ScoreTransactionMapper @Inject constructor() {
+
+    fun toDomain(entity: ScoreTransactionEntity): ScoreTransaction =
+        ScoreTransaction(
+            id = entity.id,
+            dayId = entity.dayId,
+            sectionId = entity.sectionId,
+            teamId = entity.teamId,
+            contestantId = entity.contestantId,
+            delta = entity.delta,
+            reason = entity.reason,
+            relatedAnswerId = entity.relatedAnswerId,
+            isReversed = entity.isReversed,
+            createdAt = entity.createdAt
+        )
+
+    fun toEntity(domain: ScoreTransaction): ScoreTransactionEntity =
+        ScoreTransactionEntity(
+            id = domain.id,
+            dayId = domain.dayId,
+            sectionId = domain.sectionId,
+            teamId = domain.teamId,
+            contestantId = domain.contestantId,
+            delta = domain.delta,
+            reason = domain.reason,
+            relatedAnswerId = domain.relatedAnswerId,
+            isReversed = domain.isReversed,
+            createdAt = domain.createdAt
+        )
+}
+```
+
+---
+
+1️⃣1️⃣ domain/model/ScoreTransaction.kt
+
+إن لم يكن موجودًا.
+
+```kotlin
+package com.ramadan.quiz.domain.model
+
+data class ScoreTransaction(
+    val id: Long = 0,
+    val dayId: Int,
+    val sectionId: Int,
+    val teamId: Int?,
+    val contestantId: Int?,
+    val delta: Int,
+    val reason: String,
+    val relatedAnswerId: Long? = null,
+    val isReversed: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis()
+)
+```
+
+---
+
+1️⃣2️⃣ domain/repository/ScoreRepository.kt
+
+المسار: app/src/main/java/com/ramadan/quiz/domain/repository/ScoreRepository.kt
+
+```kotlin
+package com.ramadan.quiz.domain.repository
+
+import com.ramadan.quiz.domain.model.LeaderboardEntry
+import com.ramadan.quiz.domain.model.ScoreTransaction
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * واجهة القراءة من محرك النقاط.
+ * منفصلة عن ScoreEngine (الذي يكتب فقط) لمبدأ فصل CQRS المبسّط.
+ */
+interface ScoreRepository {
+
+    fun observeTeamTotal(teamId: Int): Flow<Int>
+    fun observeContestantTotal(contestantId: Int): Flow<Int>
+    fun observeLeaderboard(): Flow<List<LeaderboardEntry>>
+    fun observeDayTransactions(dayId: Int): Flow<List<ScoreTransaction>>
+    suspend fun getLastTransaction(): ScoreTransaction?
+}
+```
+
+---
+
+1️⃣3️⃣ DAO Methods — تحقق من وجودها
+
+⚠️ يجب أن يحتوي ScoreTransactionDao على هذه الدوال. إن لم تكن موجودة، أضفها:
+
+ScoreTransactionDao.kt:
+
+```kotlin
+@Dao
+interface ScoreTransactionDao {
+
+    @Insert
+    suspend fun insert(entity: ScoreTransactionEntity): Long
+
+    @Query("SELECT * FROM score_transactions WHERE id = :id")
+    suspend fun getById(id: Long): ScoreTransactionEntity?
+
+    @Query("UPDATE score_transactions SET is_reversed = 1 WHERE id = :id")
+    suspend fun markReversed(id: Long)
+
+    @Query("""
+        SELECT COALESCE(SUM(delta), 0)
+        FROM score_transactions
+        WHERE team_id = :teamId
+    """)
+    fun observeTeamTotal(teamId: Int): Flow<Int>
+
+    @Query("""
+        SELECT COALESCE(SUM(delta), 0)
+        FROM score_transactions
+        WHERE contestant_id = :contestantId
+    """)
+    fun observeContestantTotal(contestantId: Int): Flow<Int>
+
+    @Query("""
+        SELECT * FROM score_transactions
+        WHERE day_id = :dayId
+        ORDER BY created_at DESC
+    """)
+    fun observeDayTransactions(dayId: Int): Flow<List<ScoreTransactionEntity>>
+
+    @Query("""
+        SELECT * FROM score_transactions
+        ORDER BY created_at DESC
+        LIMIT 1
+    """)
+    suspend fun getLastTransaction(): ScoreTransactionEntity?
+}
+```
+
+TeamDao.kt — أضف هذه إن لم تكن موجودة:
+
+```kotlin
+@Query("""
+    UPDATE teams
+    SET total_points = COALESCE(
+        (SELECT SUM(delta) FROM score_transactions WHERE team_id = :teamId),
+        0
+    )
+    WHERE id = :teamId
+""")
+suspend fun recalculateTotal(teamId: Int)
+```
+
+ContestantDao.kt — أضف هذه إن لم تكن موجودة:
+
+```kotlin
+@Query("""
+    UPDATE contestants
+    SET total_points = COALESCE(
+        (SELECT SUM(delta) FROM score_transactions WHERE contestant_id = :contestantId),
+        0
+    )
+    WHERE id = :contestantId
+""")
+suspend fun recalculateTotal(contestantId: Int)
+```
+
+📌 ملاحظة مهمة حول is_reversed: نحن لا نستثني الحركات المعكوسة من SUM، لأننا نضيف حركة عكسية بقيمة سالبة. النتيجة الصافية = 0. علامة is_reversed تُستخدم فقط لمنع التراجع المزدوج.
+
+⚠️ إذا كان ContestantEntity عندك لا يحتوي على total_points، احذف recalculateTotal من ContestantDao واستخدم Flow مباشرة من observeContestantTotal.
+
+---
+
+1️⃣4️⃣ di/ScoringModule.kt
+
+المسار: app/src/main/java/com/ramadan/quiz/di/ScoringModule.kt
+
+```kotlin
+package com.ramadan.quiz.di
+
+import com.ramadan.quiz.domain.scoring.ScoreEngine
+import com.ramadan.quiz.domain.scoring.ScoreEngineImpl
+import dagger.Binds
+import dagger.Module
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class ScoringModule {
+
+    @Binds
+    @Singleton
+    abstract fun bindScoreEngine(impl: ScoreEngineImpl): ScoreEngine
+}
+```
+
+---
+
+🧪 الاختبارات
+
+1️⃣5️⃣ إضافة Robolectric للاختبارات على JVM
+
+في app/build.gradle.kts، أضف:
+
+```kotlin
+dependencies {
+    // ... الموجود
+    
+    testImplementation("org.robolectric:robolectric:4.11.1")
+    testImplementation("androidx.test:core-ktx:1.5.0")
+    testImplementation(libs.room.testing)
+}
+```
+
+---
+
+1️⃣6️⃣ test/.../ScoringRulesTest.kt
+
+المسار: app/src/test/java/com/ramadan/quiz/domain/scoring/ScoringRulesTest.kt
+
+```kotlin
+package com.ramadan.quiz.domain.scoring
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ScoringRulesTest {
+
+    @Test
+    fun `S1 correct points are positive`() {
+        assertTrue(ScoringRules.S1_CORRECT_CONTESTANT > 0)
+        assertTrue(ScoringRules.S1_CORRECT_TEAM > 0)
+    }
+
+    @Test
+    fun `S1 wrong points are negative`() {
+        assertTrue(ScoringRules.S1_WRONG_CONTESTANT < 0)
+        assertTrue(ScoringRules.S1_WRONG_TEAM < 0)
+    }
+
+    @Test
+    fun `S2 values match spec`() {
+        assertEquals(1, ScoringRules.S2_CORRECT_CONTESTANT)
+        assertEquals(1, ScoringRules.S2_CORRECT_TEAM)
+        assertEquals(-1, ScoringRules.S2_WRONG_CONTESTANT)
+        assertEquals(-1, ScoringRules.S2_WRONG_TEAM)
+    }
+}
+```
+
+---
+
+1️⃣7️⃣ test/.../ScoreEngineTest.kt ⭐⭐⭐
+
+المسار: app/src/test/java/com/ramadan/quiz/domain/scoring/ScoreEngineTest.kt
+
+```kotlin
+package com.ramadan.quiz.domain.scoring
+
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.ramadan.quiz.data.local.db.AppDatabase
+import com.ramadan.quiz.data.local.entity.ContestantEntity
+import com.ramadan.quiz.data.local.entity.TeamEntity
+import com.ramadan.quiz.data.mapper.ScoreTransactionMapper
+import com.ramadan.quiz.domain.model.ScoreEvent
+import com.ramadan.quiz.domain.model.ScoreResult
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class ScoreEngineTest {
+
+    private lateinit var db: AppDatabase
+    private lateinit var engine: ScoreEngineImpl
+    private lateinit var mapper: ScoreTransactionMapper
+
+    @Before
+    fun setup() = runTest {
+        db = Room.inMemoryDatabaseBuilder(
+            ApplicationProvider.getApplicationContext(),
+            AppDatabase::class.java
+        ).allowMainThreadQueries().build()
+
+        mapper = ScoreTransactionMapper()
+        engine = ScoreEngineImpl(
+            db = db,
+            scoreDao = db.scoreTransactionDao(),
+            teamDao = db.teamDao(),
+            contestantDao = db.contestantDao(),
+            mapper = mapper
+        )
+
+        // Seed
+        db.teamDao().insert(TeamEntity(id = 1, name = "فريق أ", color = "#1976D2"))
+        db.teamDao().insert(TeamEntity(id = 2, name = "فريق ب", color = "#D32F2F"))
+        db.contestantDao().insert(
+            ContestantEntity(id = 1, teamId = 1, name = "أحمد", displayNumber = 1, isLeader = true, totalPoints = 0)
+        )
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    // ============================================================
+    // 1. إجابة صحيحة → حركتان (متسابق + فريق)
+    // ============================================================
+    @Test
+    fun correctAnswer_createsTwoTransactions_andUpdatesTotals() = runTest {
+        val event = ScoreEvent.CorrectAnswer(
+            dayId = 1, sectionId = 1, questionId = 10,
+            contestantId = 1, teamId = 1,
+            points = 2, reason = "إجابة صحيحة"
+        )
+        val result = engine.apply(event)
+
+        assertTrue(result is ScoreResult.Success)
+        assertEquals(2, (result as ScoreResult.Success).transactions.size)
+        assertEquals(4, result.totalDelta)
+
+        val teamTotal = db.scoreTransactionDao().observeTeamTotal(1).first()
+        assertEquals(4, teamTotal)
+
+        val contestantTotal = db.scoreTransactionDao().observeContestantTotal(1).first()
+        assertEquals(2, contestantTotal)
+    }
+
+    // ============================================================
+    // 2. إجابة خاطئة → خصم من الاثنين
+    // ============================================================
+    @Test
+    fun wrongAnswer_decreasesTotals() = runTest {
+        val event = ScoreEvent.WrongAnswer(
+            dayId = 1, sectionId = 1, questionId = 11,
+            contestantId = 1, teamId = 1,
+            penalty = -1, reason = "إجابة خاطئة"
+        )
+        engine.apply(event)
+
+        assertEquals(-1, db.scoreTransactionDao().observeContestantTotal(1).first())
+        assertEquals(-1, db.scoreTransactionDao().observeTeamTotal(1).first())
+    }
+
+    // ============================================================
+    // 3. مكافأة فريق فقط
+    // ============================================================
+    @Test
+    fun teamBonus_onlyAffectsTeam() = runTest {
+        val event = ScoreEvent.TeamBonus(
+            dayId = 1, sectionId = 1, teamId = 1,
+            points = 10, reason = "أجاب الجميع"
+        )
+        engine.apply(event)
+
+        assertEquals(10, db.scoreTransactionDao().observeTeamTotal(1).first())
+        assertEquals(0, db.scoreTransactionDao().observeTeamTotal(2).first())
+    }
+
+    // ============================================================
+    // 4. تحويل بين فريقين
+    // ============================================================
+    @Test
+    fun transfer_movesPointsBetweenTeams() = runTest {
+        val event = ScoreEvent.Transfer(
+            dayId = 1, sectionId = 3,
+            fromTeamId = 1, toTeamId = 2,
+            points = 3, reason = "تخمين خاطئ"
+        )
+        engine.apply(event)
+
+        assertEquals(-3, db.scoreTransactionDao().observeTeamTotal(1).first())
+        assertEquals(3, db.scoreTransactionDao().observeTeamTotal(2).first())
+    }
+
+    // ============================================================
+    // 5. تعديل يدوي
+    // ============================================================
+    @Test
+    fun manualAdjustment_updatesTarget() = runTest {
+        val event = ScoreEvent.ManualAdjustment(
+            dayId = 1, sectionId = 5,
+            teamId = 1, contestantId = 1,
+            delta = 5, reason = "تصحيح يدوي"
+        )
+        engine.apply(event)
+
+        assertEquals(5, db.scoreTransactionDao().observeTeamTotal(1).first())
+        assertEquals(5, db.scoreTransactionDao().observeContestantTotal(1).first())
+    }
+
+    // ============================================================
+    // 6. التراجع يعيد النقاط
+    // ============================================================
+    @Test
+    fun reverse_undoesTransaction() = runTest {
+        val applyResult = engine.apply(
+            ScoreEvent.CorrectAnswer(
+                dayId = 1, sectionId = 1, questionId = 10,
+                contestantId = 1, teamId = 1,
+                points = 2, reason = "إجابة صحيحة"
+            )
+        ) as ScoreResult.Success
+
+        val firstTxId = applyResult.transactions.first().id
+        val result = engine.reverse(firstTxId, "خطأ في الإدخال")
+
+        assertTrue(result is ScoreResult.Success)
+
+        // بعد التراجع عن حركة واحدة (متسابق)، يبقى للفريق +2 لكن المتسابق صفر
+        assertEquals(0, db.scoreTransactionDao().observeContestantTotal(1).first())
+    }
+
+    // ============================================================
+    // 7. منع التراجع المزدوج
+    // ============================================================
+    @Test
+    fun reverse_alreadyReversed_returnsFailure() = runTest {
+        val applyResult = engine.apply(
+            ScoreEvent.TeamBonus(
+                dayId = 1, sectionId = 1, teamId = 1,
+                points = 10, reason = "مكافأة"
+            )
+        ) as ScoreResult.Success
+
+        val txId = applyResult.transactions.first().id
+
+        engine.reverse(txId, "أول تراجع")
+        val second = engine.reverse(txId, "ثاني تراجع")
+
+        assertTrue(second is ScoreResult.Failure)
+    }
+
+    // ============================================================
+    // 8. الذرية: إذا فشل حدث وسيط، لا يُسجل شيء
+    // ============================================================
+    @Test
+    fun apply_invalidEvent_returnsFailure_andWritesNothing() = runTest {
+        // تحويل لنفس الفريق → يجب أن يفشل
+        val result = engine.apply(
+            ScoreEvent.Transfer(
+                dayId = 1, sectionId = 3,
+                fromTeamId = 1, toTeamId = 1,
+                points = 3, reason = "خاطئ"
+            )
+        )
+        assertTrue(result is ScoreResult.Failure)
+        assertEquals(0, db.scoreTransactionDao().observeTeamTotal(1).first())
+    }
+
+    // ============================================================
+    // 9. حماية ضد نقاط سالبة في CorrectAnswer
+    // ============================================================
+    @Test
+    fun correctAnswer_withNegativePoints_fails() = runTest {
+        val result = engine.apply(
+            ScoreEvent.CorrectAnswer(
+                dayId = 1, sectionId = 1, questionId = 10,
+                contestantId = 1, teamId = 1,
+                points = -5, reason = "خاطئ"
+            )
+        )
+        assertTrue(result is ScoreResult.Failure)
+    }
+}
+```
+
+---
+
+✅ خطوات التحقق (بعد نسخ كل الملفات)
+
+1. Sync Gradle بعد إضافة Robolectric.
+2. Build → Make Project (Ctrl+F9). يجب أن ينجح.
+3. Run → All Tests (أو ./gradlew test).
+4. يجب أن ترى 9 اختبارات ناجحة في ScoreEngineTest.
+5. (اختياري) شغّل ./gradlew testDebugUnitTest --tests "*ScoreEngineTest*" لرؤية التفاصيل.
+
+إذا فشل أي اختبار، أرسل لي اسم الاختبار + رسالة الخطأ وسأحلّه فورًا.
+
+---
+
+📊 ما تم إنجازه في هذه المرحلة
+
+العنصر الحالة
+✅ Domain Models (كل الكيانات النقية) جاهز
+✅ ScoreEvent (5 أنواع أحداث) جاهز
+✅ ScoreResult (Success/Failure) جاهز
+✅ ScoringRules (كل الثوابت) جاهز
+✅ ScoreEngine + ScoreEngineImpl جاهز
+✅ ScoreRepository (واجهة القراءة) جاهز
+✅ الذرية عبر db.withTransaction جاهز
+✅ التراجع (reverse) + منع المزدوج جاهز
+✅ DI Module جاهز
+✅ 9 اختبارات شاملة جاهز
+
+---
+
+🎯 المرحلة التالية
+
+بعد نجاح الاختبارات، ننتقل إلى المرحلة 3: واجهة إدارة الفرق + المتسابقين (Full Stack UI):
+
+· TeamRepositoryImpl + ContestantRepositoryImpl
+· UseCases (Get/Add/Update/Delete)
+· TeamsViewModel + AddEditTeamViewModel
+· ContestantsViewModel + AddEditContestantViewModel
+· TeamsScreen + AddEditTeamScreen
+· ContestantsScreen + AddEditContestantScreen
+· ربطها في NavGraph
+
+نفّذ المرحلة 2 الآن، وأخبرني:
+
+· ✅ "كل الاختبارات نجحت" → نبدأ المرحلة 3
+· ⚠️ "فشل اختبار كذا" → أرسل التفاصيل وسأحلّها

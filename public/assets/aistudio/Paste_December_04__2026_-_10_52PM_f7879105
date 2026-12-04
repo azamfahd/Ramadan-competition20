@@ -1,0 +1,1489 @@
+🚀 المرحلة 0 — ملفات التأسيس الكاملة
+
+جاهزة للنسخ المباشر إلى مشروع Android Studio
+
+مهم: اتبع الترتيب التالي عند إنشاء المشروع في Android Studio:
+
+1. أنشئ مشروعًا جديدًا: Empty Activity مع Jetpack Compose.
+2. اسم الحزمة: com.ramadan.quiz.
+3. الـ SDK الأدنى: API 24.
+4. بعد إنشاء المشروع، استبدل الملفات التالية بالمحتوى أدناه بالترتيب.
+
+---
+
+📄 1. gradle/libs.versions.toml
+
+المسار: gradle/libs.versions.toml
+
+```toml
+[versions]
+agp = "8.2.2"
+kotlin = "1.9.22"
+ksp = "1.9.22-1.0.17"
+coreKtx = "1.12.0"
+lifecycle = "2.7.0"
+activityCompose = "1.8.2"
+composeBom = "2024.02.00"
+composeCompiler = "1.5.8"
+hilt = "2.50"
+hiltNavigation = "1.1.0"
+room = "2.6.1"
+navigationCompose = "2.7.6"
+datastore = "1.0.0"
+coroutines = "1.7.3"
+itext = "7.2.5"
+poi = "5.2.5"
+junit4 = "4.13.2"
+junit5 = "5.10.1"
+mockk = "1.13.9"
+turbine = "1.0.0"
+androidxTestJunit = "1.1.5"
+espresso = "3.5.1"
+
+[libraries]
+# Core & Lifecycle
+androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
+androidx-lifecycle-runtime-ktx = { module = "androidx.lifecycle:lifecycle-runtime-ktx", version.ref = "lifecycle" }
+androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
+androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
+androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
+
+# Compose
+androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
+androidx-compose-ui = { module = "androidx.compose.ui:ui" }
+androidx-compose-ui-graphics = { module = "androidx.compose.ui:ui-graphics" }
+androidx-compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
+androidx-compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
+androidx-compose-material3 = { module = "androidx.compose.material3:material3" }
+androidx-compose-material-icons-extended = { module = "androidx.compose.material:material-icons-extended" }
+
+# Hilt
+hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "hilt" }
+hilt-compiler = { module = "com.google.dagger:hilt-android-compiler", version.ref = "hilt" }
+hilt-navigation-compose = { module = "androidx.hilt:hilt-navigation-compose", version.ref = "hiltNavigation" }
+
+# Room
+room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
+room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
+room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
+room-testing = { module = "androidx.room:room-testing", version.ref = "room" }
+
+# Navigation
+navigation-compose = { module = "androidx.navigation:navigation-compose", version.ref = "navigationCompose" }
+
+# DataStore
+datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
+
+# Coroutines
+coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+
+# Export
+itext-core = { module = "com.itextpdf:itext7-core", version.ref = "itext" }
+poi-ooxml = { module = "org.apache.poi:poi-ooxml", version.ref = "poi" }
+
+# Testing
+junit4 = { module = "junit:junit", version.ref = "junit4" }
+junit5 = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit5" }
+mockk = { module = "io.mockk:mockk", version.ref = "mockk" }
+turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }
+androidx-test-junit = { module = "androidx.test.ext:junit", version.ref = "androidxTestJunit" }
+androidx-test-espresso = { module = "androidx.test.espresso:espresso-core", version.ref = "espresso" }
+androidx-compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
+androidx-compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+```
+
+---
+
+📄 2. build.gradle.kts (Project Level)
+
+المسار: build.gradle.kts (في الجذر)
+
+```kotlin
+// Top-level build file
+plugins {
+    alias(libs.plugins.android.application) apply false
+    alias(libs.plugins.kotlin.android) apply false
+    alias(libs.plugins.hilt) apply false
+    alias(libs.plugins.ksp) apply false
+}
+```
+
+---
+
+📄 3. settings.gradle.kts
+
+المسار: settings.gradle.kts
+
+```kotlin
+pluginManagement {
+    repositories {
+        google {
+            content {
+                includeGroupByRegex("com\\.android.*")
+                includeGroupByRegex("com\\.google.*")
+                includeGroupByRegex("androidx.*")
+            }
+        }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "RamadanQuiz"
+include(":app")
+```
+
+---
+
+📄 4. gradle.properties
+
+المسار: gradle.properties
+
+```properties
+# Project-wide Gradle settings
+org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+org.gradle.parallel=true
+org.gradle.caching=true
+org.gradle.configuration-cache=true
+
+# AndroidX
+android.useAndroidX=true
+android.nonTransitiveRClass=true
+
+# Kotlin
+kotlin.code.style=official
+kotlin.incremental=true
+
+# R8
+android.enableR8.fullMode=true
+```
+
+---
+
+📄 5. app/build.gradle.kts (Module Level)
+
+المسار: app/build.gradle.kts
+
+```kotlin
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.hilt)
+    alias(libs.plugins.ksp)
+}
+
+android {
+    namespace = "com.ramadan.quiz"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "com.ramadan.quiz"
+        minSdk = 24
+        targetSdk = 34
+        versionCode = 1
+        versionName = "1.0.0"
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        vectorDrawables { useSupportLibrary = true }
+    }
+
+    buildTypes {
+        debug {
+            isMinifyEnabled = false
+            applicationIdSuffix = ".debug"
+        }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+        freeCompilerArgs += listOf(
+            "-opt-in=kotlin.RequiresOptIn",
+            "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
+            "-opt-in=androidx.compose.foundation.ExperimentalFoundationApi"
+        )
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    composeOptions {
+        kotlinCompilerExtensionVersion = libs.versions.composeCompiler.get()
+    }
+
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "META-INF/DEPENDENCIES"
+            excludes += "META-INF/LICENSE*"
+            excludes += "META-INF/NOTICE*"
+        }
+    }
+
+    ksp {
+        arg("room.schemaLocation", "$projectDir/schemas")
+        arg("room.incremental", "true")
+        arg("room.generateKotlin", "true")
+    }
+}
+
+dependencies {
+    // Core
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.activity.compose)
+
+    // Compose
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.ui.graphics)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.material.icons.extended)
+    debugImplementation(libs.androidx.compose.ui.tooling)
+
+    // Hilt
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)
+    implementation(libs.hilt.navigation.compose)
+
+    // Room
+    implementation(libs.room.runtime)
+    implementation(libs.room.ktx)
+    ksp(libs.room.compiler)
+
+    // Navigation
+    implementation(libs.navigation.compose)
+
+    // DataStore
+    implementation(libs.datastore.preferences)
+
+    // Coroutines
+    implementation(libs.coroutines.core)
+    implementation(libs.coroutines.android)
+
+    // Export
+    implementation(libs.itext.core)
+    implementation(libs.poi.ooxml)
+
+    // Unit Tests
+    testImplementation(libs.junit4)
+    testImplementation(libs.junit5)
+    testImplementation(libs.mockk)
+    testImplementation(libs.turbine)
+    testImplementation(libs.coroutines.test)
+
+    // Instrumentation Tests
+    androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(libs.androidx.test.espresso)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.room.testing)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
+}
+```
+
+---
+
+📄 6. app/proguard-rules.pro
+
+المسار: app/proguard-rules.pro
+
+```proguard
+# ============================================
+# Ramadan Quiz - ProGuard Rules
+# ============================================
+
+# --- Kotlin & Coroutines ---
+-keep class kotlin.Metadata { *; }
+-keepclassmembers class kotlinx.coroutines.** { volatile <fields>; }
+-dontwarn kotlinx.coroutines.**
+
+# --- Room ---
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao interface * { *; }
+-dontwarn androidx.room.paging.**
+
+# --- Hilt / Dagger ---
+-keep class dagger.hilt.** { *; }
+-keep class javax.inject.** { *; }
+-keep class * extends dagger.hilt.android.internal.managers.ViewComponentManager$FragmentContextWrapper { *; }
+-keepclasseswithmembernames class * { @javax.inject.Inject <init>(...); }
+
+# --- Jetpack Compose ---
+-keep class androidx.compose.** { *; }
+-dontwarn androidx.compose.**
+
+# --- iText (PDF) ---
+-keep class com.itextpdf.** { *; }
+-dontwarn com.itextpdf.**
+-dontwarn org.slf4j.**
+-dontwarn javax.xml.**
+-dontwarn java.awt.**
+
+# --- Apache POI (Excel) ---
+-keep class org.apache.poi.** { *; }
+-dontwarn org.apache.poi.**
+-dontwarn org.apache.xmlbeans.**
+-dontwarn org.openxmlformats.**
+-dontwarn javax.xml.stream.**
+
+# --- DataStore ---
+-keep class androidx.datastore.** { *; }
+
+# --- Models (Domain) ---
+-keep class com.ramadan.quiz.domain.model.** { *; }
+
+# --- General ---
+-keepattributes *Annotation*, InnerClasses, Signature, EnclosingMethod
+-keepattributes SourceFile, LineNumberTable
+-renamesourcefileattribute SourceFile
+```
+
+---
+
+📄 7. app/src/main/AndroidManifest.xml
+
+المسار: app/src/main/AndroidManifest.xml
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- لا نحتاج أي أذونات خطيرة — التطبيق Offline-First -->
+    <!-- نطلب فقط إذن الكتابة الخارجية لحفظ التقارير (اختياري، لـ API < 29) -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28"
+        tools:ignore="ScopedStorage" />
+
+    <application
+        android:name=".RamadanQuizApp"
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.RamadanQuiz"
+        tools:targetApi="34">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.RamadanQuiz"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- FileProvider لتصدير PDF/Excel -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+</manifest>
+```
+
+---
+
+📄 8. app/src/main/res/xml/file_paths.xml
+
+المسار: app/src/main/res/xml/file_paths.xml
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-files-path name="exports" path="exports/" />
+    <cache-path name="cache_exports" path="exports/" />
+    <files-path name="internal_exports" path="exports/" />
+</paths>
+```
+
+---
+
+📄 9. app/src/main/res/xml/backup_rules.xml
+
+المسار: app/src/main/res/xml/backup_rules.xml
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <include domain="database" path="ramadan_quiz.db" />
+    <include domain="sharedpref" path="." />
+</full-backup-content>
+```
+
+---
+
+📄 10. app/src/main/res/xml/data_extraction_rules.xml
+
+المسار: app/src/main/res/xml/data_extraction_rules.xml
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="database" path="ramadan_quiz.db" />
+        <include domain="sharedpref" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="database" path="ramadan_quiz.db" />
+        <include domain="sharedpref" path="." />
+    </device-transfer>
+</data-extraction-rules>
+```
+
+---
+
+📄 11. app/src/main/java/com/ramadan/quiz/RamadanQuizApp.kt
+
+المسار: app/src/main/java/com/ramadan/quiz/RamadanQuizApp.kt
+
+```kotlin
+package com.ramadan.quiz
+
+import android.app.Application
+import dagger.hilt.android.HiltAndroidApp
+
+/**
+ * كلاس التطبيق الرئيسي — نقطة ربط Hilt.
+ * لا تُضف منطقًا هنا؛ كل شيء يُدار عبر DI.
+ */
+@HiltAndroidApp
+class RamadanQuizApp : Application()
+```
+
+---
+
+📄 12. app/src/main/java/com/ramadan/quiz/MainActivity.kt
+
+المسار: app/src/main/java/com/ramadan/quiz/MainActivity.kt
+
+```kotlin
+package com.ramadan.quiz
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
+import androidx.core.view.WindowCompat
+import com.ramadan.quiz.presentation.navigation.RamadanQuizNavGraph
+import com.ramadan.quiz.presentation.theme.RamadanQuizTheme
+import dagger.hilt.android.AndroidEntryPoint
+
+@AndroidEntryPoint
+class MainActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+
+        setContent {
+            RamadanQuizTheme {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    RamadanQuizNavGraph()
+                }
+            }
+        }
+    }
+}
+```
+
+---
+
+🎨 13. ملفات الثيم
+
+📄 presentation/theme/Color.kt
+
+المسار: app/src/main/java/com/ramadan/quiz/presentation/theme/Color.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.theme
+
+import androidx.compose.ui.graphics.Color
+
+// ===== Primary — أخضر رمضاني =====
+val RamadanGreen = Color(0xFF0F6B4F)         // اللون الأساسي
+val RamadanGreenLight = Color(0xFF4A9D7F)    // نسخة فاتحة
+val RamadanGreenDark = Color(0xFF003D2B)     // نسخة غامقة
+
+// ===== Secondary — ذهبي =====
+val RamadanGold = Color(0xFFC9A227)
+val RamadanGoldLight = Color(0xFFF0D473)
+val RamadanGoldDark = Color(0xFF8C6E0F)
+
+// ===== Accent — بنفسجي/نيلي للفقرات =====
+val RamadanPurple = Color(0xFF5B3E96)
+val RamadanPurpleLight = Color(0xFF8F71CC)
+
+// ===== Team Colors =====
+val Team1Color = Color(0xFF1976D2)   // أزرق — الفريق الأول
+val Team2Color = Color(0xFFD32F2F)   // أحمر — الفريق الثاني
+
+// ===== Semantic =====
+val SuccessGreen = Color(0xFF2E7D32)
+val ErrorRed = Color(0xFFC62828)
+val WarningAmber = Color(0xFFF57C00)
+val InfoBlue = Color(0xFF0288D1)
+
+// ===== Light Theme =====
+val LightBackground = Color(0xFFFDFCF7)      // أبيض دافئ
+val LightSurface = Color(0xFFFFFFFF)
+val LightSurfaceVariant = Color(0xFFF3F0E8)
+val LightOnBackground = Color(0xFF1C1B17)
+val LightOnSurface = Color(0xFF1C1B17)
+val LightOnSurfaceVariant = Color(0xFF4B4A45)
+val LightOutline = Color(0xFFB8B5AC)
+
+// ===== Dark Theme =====
+val DarkBackground = Color(0xFF101411)
+val DarkSurface = Color(0xFF1A211C)
+val DarkSurfaceVariant = Color(0xFF2A332D)
+val DarkOnBackground = Color(0xFFE5E4DE)
+val DarkOnSurface = Color(0xFFE5E4DE)
+val DarkOnSurfaceVariant = Color(0xFFC4C3BC)
+val DarkOutline = Color(0xFF8B8A82)
+```
+
+---
+
+📄 presentation/theme/Type.kt
+
+المسار: app/src/main/java/com/ramadan/quiz/presentation/theme/Type.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.theme
+
+import androidx.compose.material3.Typography
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import com.ramadan.quiz.R
+
+/**
+ * الخطوط: سنستخدم خط "Cairo" (متوفر في Google Fonts).
+ * ضع الملفات في: res/font/cairo_regular.ttf, cairo_medium.ttf, cairo_bold.ttf
+ * أو استخدم الخط الافتراضي إذا لم تكن متوفرة بعد.
+ */
+val CairoFamily = FontFamily(
+    Font(R.font.cairo_regular, FontWeight.Normal),
+    Font(R.font.cairo_medium, FontWeight.Medium),
+    Font(R.font.cairo_bold, FontWeight.Bold)
+)
+
+// Typography كامل بالعربية
+val RamadanQuizTypography = Typography(
+    displayLarge = TextStyle(
+        fontFamily = CairoFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 57.sp,
+        lineHeight = 64.sp
+    ),
+    displayMedium = TextStyle(
+        fontFamily = CairoFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 45.sp,
+        lineHeight = 52.sp
+    ),
+    displaySmall = TextStyle(
+        fontFamily = CairoFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 36.sp,
+        lineHeight = 44.sp
+    ),
+    headlineLarge = TextStyle(
+        fontFamily = CairoFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 32.sp,
+        lineHeight = 40.sp
+    ),
+    headlineMedium = TextStyle(
+        fontFamily = CairoFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 28.sp,
+        lineHeight = 36.sp
+    ),
+    headlineSmall = TextStyle(
+        fontFamily = CairoFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 24.sp,
+        lineHeight = 32.sp
+    ),
+    titleLarge = TextStyle(
+        fontFamily = CairoFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 22.sp,
+        lineHeight = 28.sp
+    ),
+    titleMedium = TextStyle(
+        fontFamily = CairoFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
+        letterSpacing = 0.15.sp
+    ),
+    titleSmall = TextStyle(
+        fontFamily = CairoFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        letterSpacing = 0.1.sp
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = CairoFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
+        letterSpacing = 0.5.sp
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = CairoFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        letterSpacing = 0.25.sp
+    ),
+    bodySmall = TextStyle(
+        fontFamily = CairoFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.4.sp
+    ),
+    labelLarge = TextStyle(
+        fontFamily = CairoFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        letterSpacing = 0.1.sp
+    ),
+    labelMedium = TextStyle(
+        fontFamily = CairoFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.5.sp
+    ),
+    labelSmall = TextStyle(
+        fontFamily = CairoFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.5.sp
+    )
+)
+```
+
+⚠️ قبل أن تنسخ هذا الملف: تأكد من وجود ملفات الخط في res/font/. إذا لم تنزّلها الآن، انظر القسم 18 (بديل الخط).
+
+---
+
+📄 presentation/theme/Shape.kt
+
+المسار: app/src/main/java/com/ramadan/quiz/presentation/theme/Shape.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.theme
+
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Shapes
+import androidx.compose.ui.unit.dp
+
+val RamadanQuizShapes = Shapes(
+    extraSmall = RoundedCornerShape(4.dp),
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(24.dp)
+)
+```
+
+---
+
+📄 presentation/theme/Theme.kt
+
+المسار: app/src/main/java/com/ramadan/quiz/presentation/theme/Theme.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.theme
+
+import android.app.Activity
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+
+// ===== Light Color Scheme =====
+private val LightColors = lightColorScheme(
+    primary = RamadanGreen,
+    onPrimary = Color.White,
+    primaryContainer = RamadanGreenLight,
+    onPrimaryContainer = RamadanGreenDark,
+
+    secondary = RamadanGold,
+    onSecondary = RamadanGreenDark,
+    secondaryContainer = RamadanGoldLight,
+    onSecondaryContainer = RamadanGoldDark,
+
+    tertiary = RamadanPurple,
+    onTertiary = Color.White,
+    tertiaryContainer = RamadanPurpleLight,
+    onTertiaryContainer = RamadanPurple,
+
+    background = LightBackground,
+    onBackground = LightOnBackground,
+    surface = LightSurface,
+    onSurface = LightOnSurface,
+    surfaceVariant = LightSurfaceVariant,
+    onSurfaceVariant = LightOnSurfaceVariant,
+    outline = LightOutline,
+    outlineVariant = LightOutline.copy(alpha = 0.5f),
+
+    error = ErrorRed,
+    onError = Color.White,
+    errorContainer = ErrorRed.copy(alpha = 0.15f),
+    onErrorContainer = ErrorRed,
+
+    scrim = Color.Black.copy(alpha = 0.5f)
+)
+
+// ===== Dark Color Scheme =====
+private val DarkColors = darkColorScheme(
+    primary = RamadanGreenLight,
+    onPrimary = RamadanGreenDark,
+    primaryContainer = RamadanGreenDark,
+    onPrimaryContainer = RamadanGreenLight,
+
+    secondary = RamadanGoldLight,
+    onSecondary = RamadanGoldDark,
+    secondaryContainer = RamadanGoldDark,
+    onSecondaryContainer = RamadanGoldLight,
+
+    tertiary = RamadanPurpleLight,
+    onTertiary = RamadanPurple,
+    tertiaryContainer = RamadanPurple,
+    onTertiaryContainer = RamadanPurpleLight,
+
+    background = DarkBackground,
+    onBackground = DarkOnBackground,
+    surface = DarkSurface,
+    onSurface = DarkOnSurface,
+    surfaceVariant = DarkSurfaceVariant,
+    onSurfaceVariant = DarkOnSurfaceVariant,
+    outline = DarkOutline,
+    outlineVariant = DarkOutline.copy(alpha = 0.5f),
+
+    error = Color(0xFFFF6B6B),
+    onError = Color(0xFF5F1414),
+    errorContainer = Color(0xFF8B1C1C),
+    onErrorContainer = Color(0xFFFFDAD6),
+
+    scrim = Color.Black.copy(alpha = 0.7f)
+)
+
+@Composable
+fun RamadanQuizTheme(
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    content: @Composable () -> Unit
+) {
+    val colorScheme = if (darkTheme) DarkColors else LightColors
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as Activity).window
+            window.statusBarColor = colorScheme.background.toArgb()
+            window.navigationBarColor = colorScheme.background.toArgb()
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !darkTheme
+                isAppearanceLightNavigationBars = !darkTheme
+            }
+        }
+    }
+
+    MaterialTheme(
+        colorScheme = colorScheme,
+        typography = RamadanQuizTypography,
+        shapes = RamadanQuizShapes,
+        content = content
+    )
+}
+```
+
+---
+
+🧭 14. هيكل التنقل (Navigation)
+
+📄 presentation/navigation/Screen.kt
+
+المسار: app/src/main/java/com/ramadan/quiz/presentation/navigation/Screen.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.navigation
+
+/**
+ * كل مسارات التنقل في التطبيق.
+ * استخدم Route.create() لكل مسار يحتوي على معاملات.
+ */
+sealed class Screen(val route: String) {
+
+    // شاشات عامة
+    data object Splash : Screen("splash")
+    data object Home : Screen("home")
+
+    // إدارة الفرق
+    data object Teams : Screen("teams")
+    data object AddEditTeam : Screen("team/edit?teamId={teamId}") {
+        fun create(teamId: Int? = null): String =
+            if (teamId == null) "team/edit" else "team/edit?teamId=$teamId"
+    }
+
+    // المتسابقون
+    data object Contestants : Screen("contestants/{teamId}") {
+        fun create(teamId: Int): String = "contestants/$teamId"
+    }
+    data object AddEditContestant : Screen("contestant/edit?teamId={teamId}&contestantId={contestantId}") {
+        fun create(teamId: Int, contestantId: Int? = null): String =
+            if (contestantId == null) "contestant/edit?teamId=$teamId"
+            else "contestant/edit?teamId=$teamId&contestantId=$contestantId"
+    }
+
+    // بنك الأسئلة
+    data object Questions : Screen("questions")
+    data object AddEditQuestion : Screen("question/edit?questionId={questionId}") {
+        fun create(questionId: Int? = null): String =
+            if (questionId == null) "question/edit" else "question/edit?questionId=$questionId"
+    }
+    data object ImportQuestions : Screen("questions/import")
+
+    // الأيام والجلسة
+    data object Days : Screen("days")
+    data object SessionWizard : Screen("session/{dayId}") {
+        fun create(dayId: Int): String = "session/$dayId"
+    }
+    data object DaySummary : Screen("session/{dayId}/summary") {
+        fun create(dayId: Int): String = "session/$dayId/summary"
+    }
+
+    // النتائج
+    data object Leaderboard : Screen("results/leaderboard")
+    data object DailyResults : Screen("results/daily/{dayId}") {
+        fun create(dayId: Int): String = "results/daily/$dayId"
+    }
+    data object Export : Screen("results/export")
+
+    // الإعدادات
+    data object Settings : Screen("settings")
+    data object Backup : Screen("settings/backup")
+}
+```
+
+---
+
+📄 presentation/navigation/NavGraph.kt
+
+المسار: app/src/main/java/com/ramadan/quiz/presentation/navigation/NavGraph.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.navigation
+
+import androidx.compose.runtime.Composable
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.ramadan.quiz.presentation.screens.home.HomeScreen
+import com.ramadan.quiz.presentation.screens.splash.SplashScreen
+
+@Composable
+fun RamadanQuizNavGraph(
+    navController: NavHostController = rememberNavController()
+) {
+    NavHost(
+        navController = navController,
+        startDestination = Screen.Splash.route
+    ) {
+        // === Splash ===
+        composable(Screen.Splash.route) {
+            SplashScreen(
+                onNavigateHome = {
+                    navController.navigate(Screen.Home.route) {
+                        popUpTo(Screen.Splash.route) { inclusive = true }
+                    }
+                }
+            )
+        }
+
+        // === Home ===
+        composable(Screen.Home.route) {
+            HomeScreen(
+                onTeamsClick = { navController.navigate(Screen.Teams.route) },
+                onQuestionsClick = { navController.navigate(Screen.Questions.route) },
+                onDaysClick = { navController.navigate(Screen.Days.route) },
+                onLeaderboardClick = { navController.navigate(Screen.Leaderboard.route) },
+                onSettingsClick = { navController.navigate(Screen.Settings.route) }
+            )
+        }
+
+        // ⚠️ الشاشات التالية ستُضاف في المراحل القادمة.
+        // اتركها معلّقة حتى نبنيها. إذا أردت تشغيل التطبيق الآن،
+        // احذف التعليقات عنها أو أضف شاشات Placeholder مؤقتة.
+        //
+        // composable(Screen.Teams.route) { TeamsScreen(...) }
+        // composable(Screen.Questions.route) { ... }
+        // composable(Screen.Days.route) { ... }
+        // composable(Screen.Leaderboard.route) { ... }
+        // composable(Screen.Settings.route) { ... }
+    }
+}
+```
+
+---
+
+🖥️ 15. شاشتان مبدئيتان (Splash + Home)
+
+📄 presentation/screens/splash/SplashScreen.kt
+
+المسار: app/src/main/java/com/ramadan/quiz/presentation/screens/splash/SplashScreen.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.splash
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ramadan.quiz.presentation.theme.RamadanGold
+import com.ramadan.quiz.presentation.theme.RamadanGreen
+import com.ramadan.quiz.presentation.theme.RamadanGreenDark
+import kotlinx.coroutines.delay
+
+@Composable
+fun SplashScreen(
+    onNavigateHome: () -> Unit
+) {
+    var visible by remember { mutableStateOf(false) }
+
+    val alpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(durationMillis = 800),
+        label = "splashAlpha"
+    )
+
+    LaunchedEffect(Unit) {
+        visible = true
+        delay(1600)
+        onNavigateHome()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(RamadanGreenDark, RamadanGreen)
+                )
+            )
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(32.dp)
+                .alpha(alpha),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = "🌙",
+                fontSize = 96.sp,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "المسابقة الرمضانية",
+                style = MaterialTheme.typography.displaySmall,
+                color = RamadanGold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 24.dp)
+            )
+            Text(
+                text = "نسخة المشرف",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+        }
+    }
+}
+```
+
+---
+
+📄 presentation/screens/home/HomeScreen.kt
+
+المسار: app/src/main/java/com/ramadan/quiz/presentation/screens/home/HomeScreen.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.home
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.HelpCenter
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Today
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun HomeScreen(
+    onTeamsClick: () -> Unit,
+    onQuestionsClick: () -> Unit,
+    onDaysClick: () -> Unit,
+    onLeaderboardClick: () -> Unit,
+    onSettingsClick: () -> Unit
+) {
+    val menuItems = listOf(
+        HomeMenuItem("الفرق والمتسابقون", Icons.Default.People, onTeamsClick),
+        HomeMenuItem("بنك الأسئلة", Icons.Default.HelpCenter, onQuestionsClick),
+        HomeMenuItem("أيام المسابقة", Icons.Default.Today, onDaysClick),
+        HomeMenuItem("النتائج", Icons.Default.EmojiEvents, onLeaderboardClick),
+        HomeMenuItem("الإعدادات", Icons.Default.Settings, onSettingsClick)
+    )
+
+    Scaffold { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp)
+        ) {
+            Text(
+                text = "المسابقة الرمضانية",
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 24.dp, bottom = 4.dp)
+            )
+            Text(
+                text = "لوحة التحكم",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 24.dp)
+            )
+
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(menuItems) { item ->
+                    HomeMenuCard(item)
+                }
+            }
+        }
+    }
+}
+
+private data class HomeMenuItem(
+    val title: String,
+    val icon: ImageVector,
+    val onClick: () -> Unit
+)
+
+@Composable
+private fun HomeMenuCard(item: HomeMenuItem) {
+    Card(
+        onClick = item.onClick,
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = item.icon,
+                contentDescription = item.title,
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 12.dp)
+            )
+        }
+    }
+}
+```
+
+---
+
+🎨 16. الموارد الأساسية
+
+📄 res/values/strings.xml
+
+المسار: app/src/main/res/values/strings.xml
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">المسابقة الرمضانية</string>
+
+    <!-- Splash / Home -->
+    <string name="splash_subtitle">نسخة المشرف</string>
+    <string name="home_title">لوحة التحكم</string>
+
+    <!-- Menu -->
+    <string name="menu_teams">الفرق والمتسابقون</string>
+    <string name="menu_questions">بنك الأسئلة</string>
+    <string name="menu_days">أيام المسابقة</string>
+    <string name="menu_results">النتائج</string>
+    <string name="menu_settings">الإعدادات</string>
+
+    <!-- Common -->
+    <string name="action_add">إضافة</string>
+    <string name="action_edit">تعديل</string>
+    <string name="action_delete">حذف</string>
+    <string name="action_save">حفظ</string>
+    <string name="action_cancel">إلغاء</string>
+    <string name="action_confirm">تأكيد</string>
+    <string name="action_back">رجوع</string>
+    <string name="action_next">التالي</string>
+    <string name="action_finish">إنهاء</string>
+    <string name="action_undo">تراجع</string>
+    <string name="action_export">تصدير</string>
+    <string name="action_import">استيراد</string>
+
+    <!-- Errors -->
+    <string name="error_generic">حدث خطأ، يرجى المحاولة مرة أخرى</string>
+    <string name="error_empty_field">هذا الحقل مطلوب</string>
+    <string name="error_invalid_input">قيمة غير صالحة</string>
+</resources>
+```
+
+---
+
+📄 res/values/colors.xml
+
+المسار: app/src/main/res/values/colors.xml
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ramadan_green">#0F6B4F</color>
+    <color name="ramadan_green_dark">#003D2B</color>
+    <color name="ramadan_gold">#C9A227</color>
+    <color name="white">#FFFFFF</color>
+    <color name="black">#000000</color>
+</resources>
+```
+
+---
+
+📄 res/values/themes.xml
+
+المسار: app/src/main/res/values/themes.xml
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.RamadanQuiz" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>
+```
+
+---
+
+📄 res/values-night/themes.xml
+
+المسار: app/src/main/res/values-night/themes.xml
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.RamadanQuiz" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>
+```
+
+---
+
+🗂️ 17. ملفات .gitignore
+
+📄 .gitignore (الجذر)
+
+المسار: .gitignore
+
+```gitignore
+# Gradle
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# Keystore
+*.jks
+*.keystore
+
+# Generated
+/app/schemas
+```
+
+📄 app/.gitignore
+
+المسار: app/.gitignore
+
+```gitignore
+/build
+```
+
+---
+
+📘 18. وثيقة قواعد النقاط (نموذج للبدء)
+
+📄 SCORING_RULES.md
+
+المسار: جذر المشروع
+
+```markdown
+# قواعد النقاط — المسابقة الرمضانية
+
+> ⚠️ هذا الملف هو المصدر الوحيد للحقيقة (Single Source of Truth) لقواعد النقاط.
+> أي تعديل هنا يجب أن يُترجم مباشرة إلى `domain/scoring/ScoringRules.kt`.
+
+## 📋 الفقرة 1 — جماعية
+- إجابة صحيحة: **+2** للمتسابق / **+2** للفريق
+- إجابة خاطئة: **−1** للمتسابق / **−1** للفريق
+- [ ] إذا أجاب الجميع: +10 للفريق  (تحتاج تأكيد)
+- [ ] إذا لم يجب أحد: −5 للفريق   (تحتاج تأكيد)
+
+## 📋 الفقرة 2 — فردية
+- إجابة صحيحة: **+1** للمتسابق / **+1** للفريق
+- إجابة خاطئة: **−1** للمتسابق / **−1** للفريق
+- [ ] مكافأة الجلسة الكاملة: +4/+4   (تحتاج تأكيد: بديلة أم مضافة؟)
+- [ ] عقوبة عدم الإجابة: −3/−3      (تحتاج تأكيد)
+
+## 📋 الفقرة 3 — التخمين
+- إجابة صحيحة: **+X** (حدد)
+- إجابة خاطئة: نقل النقاط إلى الفريق الآخر
+- [ ] هل يمكن أن يكون هناك أكثر من إجابة صحيحة؟  (تحتاج تأكيد)
+
+## 📋 الفقرة 4 — (حسب النص الأصلي)
+
+## 📋 الفقرة 5 — صح/خطأ
+- صحيحة: **+1**
+- [ ] هل يوجد خصم على الخطأ؟   (تحتاج تأكيد)
+
+## 📋 الفقرة 6 — ترتيب الإجابات
+- الفريق الأول + صحيح كليًا: **+5** (+1 إضافية؟)   (تحتاج تأكيد)
+
+## 📋 الفقرة 7 — (حسب النص الأصلي)
+
+## 📋 الفقرة 8 — (حسب النص الأصلي)
+
+## 📋 الفقرة 9 — (حسب النص الأصلي)
+
+---
+
+## ✅ قرارات معلّقة (يجب حسمها قبل البرمجة)
+1. عدد المتسابقين النهائي: **12** أم **14**؟
+2. قاعدة الفقرة 1 عند إجابة الكل / عدم الإجابة
+3. هل مكافأة الفقرة 2 بديلة أم مضافة؟
+4. خصم الفقرة 5؟
+5. مكافأة الفقرة 6 (5 أم 5+1)؟
+6. قواعد الفقرات 3، 4، 7، 8، 9 بالتفصيل
+```
+
+---
+
+🔤 19. بديل مؤقت لملفات الخط (إن لم تنزّلها الآن)
+
+إذا لم ترغب في تنزيل خط "Cairo" الآن وتريد تشغيل التطبيق فورًا، استبدل محتوى Type.kt بهذا الإصدار المؤقت:
+
+```kotlin
+package com.ramadan.quiz.presentation.theme
+
+import androidx.compose.material3.Typography
+
+// نسخة مؤقتة — تستخدم الخط الافتراضي للنظام
+val RamadanQuizTypography = Typography()
+```
+
+وسيعمل التطبيق بشكل طبيعي. لاحقًا يمكنك تنزيل الخط من:
+https://fonts.google.com/specimen/Cairo (اختر الأوزان: Regular, Medium, Bold)، وفك ضغط الملفات في res/font/ بالأسماء:
+
+· cairo_regular.ttf
+· cairo_medium.ttf
+· cairo_bold.ttf
+
+ثم أعِد Type.kt للإصدار الكامل.
+
+---
+
+✅ 20. خطوات التحقق النهائية
+
+بعد نسخ كل الملفات، نفّذ الخطوات التالية بالترتيب:
+
+1. File → Sync Project with Gradle Files
+2. انتظر انتهاء المزامنة (قد تستغرق 2-5 دقائق أول مرة).
+3. تحقق من عدم وجود أخطاء حمراء في MainActivity.kt.
+4. اضغط Run ▶️.
+5. يجب أن ترى:
+   · شاشة Splash بخلفية خضراء وشعار 🌙 وعنوان ذهبي.
+   · بعد ثانية ونصف تنتقل إلى Home.
+   · Home: شبكة من 5 أزرار (الفرق، الأسئلة، الأيام، النتائج، الإعدادات).
+   · الأزرار الخمسة لا تعمل بعد — وهذا متوقع (الشاشات تُبنى في المراحل التالية).
+
+---
+
+📊 ملخص ما تم إنجازه في هذه المرحلة
+
+العنصر الحالة
+✅ Gradle Setup (Kotlin 1.9.22، AGP 8.2.2، Compose BOM 2024.02) جاهز
+✅ Version Catalog (libs.versions.toml) جاهز
+✅ Hilt + KSP جاهز جاهز
+✅ Room + KSP جاهز جاهز (ينتظر Entities في المرحلة 1)
+✅ Navigation Compose جاهز
+✅ Theme كامل (Light/Dark + ألوان رمضانية) جاهز
+✅ Typography عربية جاهز
+✅ Splash + Home جاهز
+✅ Permissions + FileProvider (للتصدير) جاهز
+✅ ProGuard للتصدير النهائي جاهز
+✅ SCORING_RULES.md (نموذج) جاهز
+
+---
+
+🎯 الخطوة التالية
+
+بعد التأكد من نجاح التشغيل، المرحلة القادمة هي المرحلة 1: قاعدة البيانات الكاملة، وسأرسل لك:
+
+1. 10 ملفات Entities (data/local/entity/)
+2. 10 ملفات DAOs (data/local/dao/)
+3. AppDatabase.kt + Converters.kt + Migrations.kt + DatabaseSeeder.kt
+4. di/DatabaseModule.kt الجاهز
+
+نفّذ هذه المرحلة الآن، وأخبرني:
+
+· ✅ "التشغيل نجح" → ننتقل للمرحلة 1
+· ⚠️ "حدث خطأ كذا" → أرسل لي نص الخطأ وسأحله فورًا
+
+أي خطأ في المزامنة أو البناء أمر طبيعي في البداية — لا تقلق، سنحله معًا.

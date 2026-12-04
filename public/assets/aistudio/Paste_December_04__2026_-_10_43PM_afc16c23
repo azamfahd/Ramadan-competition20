@@ -1,0 +1,1087 @@
+🏗️ معمارية تطبيق "المسابقة الرمضانية" الكاملة
+
+هيكل الملفات الشامل + نماذج كود من كل طبقة
+
+اسم الحزمة: com.ramadan.quiz
+إجمالي الملفات: ~150 ملف
+البنية: Clean Architecture + MVVM + Compose + Room + Hilt
+
+---
+
+📁 1. شجرة المشروع الكاملة
+
+```
+RamadanQuiz/
+│
+├── 📄 build.gradle.kts                    ← Gradle (Project level)
+├── 📄 settings.gradle.kts                 ← إعدادات المشروع
+├── 📄 gradle.properties
+├── 📄 gradlew / gradlew.bat
+├── 📄 .gitignore
+├── 📄 README.md
+├── 📄 SCORING_RULES.md                    ← قواعد النقاط (وثيقة حية)
+├── 📄 SDD.md                              ← وثيقة التصميم
+│
+├── 📂 gradle/
+│   └── 📄 libs.versions.toml              ← Version Catalog
+│
+└── 📂 app/
+    ├── 📄 build.gradle.kts                ← Gradle (Module level)
+    ├── 📄 proguard-rules.pro
+    ├── 📄 .gitignore
+    │
+    └── 📂 src/
+        ├── 📂 main/
+        │   ├── 📄 AndroidManifest.xml
+        │   │
+        │   ├── 📂 java/com/ramadan/quiz/
+        │   │   │
+        │   │   ├── 📄 RamadanQuizApp.kt              ← Application class
+        │   │   ├── 📄 MainActivity.kt                ← نقطة الدخول
+        │   │   │
+        │   │   ├── 📂 di/                            ← حقن التبعيات (Hilt)
+        │   │   │   ├── 📄 DatabaseModule.kt
+        │   │   │   ├── 📄 RepositoryModule.kt
+        │   │   │   ├── 📄 UseCaseModule.kt
+        │   │   │   ├── 📄 DataStoreModule.kt
+        │   │   │   └── 📄 AppModule.kt
+        │   │   │
+        │   │   ├── 📂 domain/                        ← منطق العمل النقي
+        │   │   │   ├── 📂 model/
+        │   │   │   │   ├── 📄 Team.kt
+        │   │   │   │   ├── 📄 Contestant.kt
+        │   │   │   │   ├── 📄 Day.kt
+        │   │   │   │   ├── 📄 Section.kt
+        │   │   │   │   ├── 📄 Axis.kt
+        │   │   │   │   ├── 📄 Question.kt
+        │   │   │   │   ├── 📄 SessionAnswer.kt
+        │   │   │   │   ├── 📄 ScoreTransaction.kt
+        │   │   │   │   ├── 📄 Transfer.kt
+        │   │   │   │   ├── 📄 OrderSubmission.kt
+        │   │   │   │   ├── 📄 ScoreEvent.kt         ← sealed class
+        │   │   │   │   ├── 📄 DayStatus.kt          ← enum
+        │   │   │   │   ├── 📄 SectionType.kt        ← enum
+        │   │   │   │   └── 📄 LeaderboardEntry.kt
+        │   │   │   │
+        │   │   │   ├── 📂 repository/                ← واجهات المستودعات
+        │   │   │   │   ├── 📄 TeamRepository.kt
+        │   │   │   │   ├── 📄 ContestantRepository.kt
+        │   │   │   │   ├── 📄 DayRepository.kt
+        │   │   │   │   ├── 📄 QuestionRepository.kt
+        │   │   │   │   ├── 📄 SessionRepository.kt
+        │   │   │   │   ├── 📄 ScoreRepository.kt
+        │   │   │   │   └── 📄 SettingsRepository.kt
+        │   │   │   │
+        │   │   │   ├── 📂 scoring/                   ← محرك النقاط
+        │   │   │   │   ├── 📄 ScoreEngine.kt
+        │   │   │   │   ├── 📄 ScoreEngineImpl.kt
+        │   │   │   │   ├── 📄 ScoringRules.kt        ← كل الثوابت
+        │   │   │   │   └── 📄 ScoreResult.kt
+        │   │   │   │
+        │   │   │   └── 📂 usecase/
+        │   │   │       ├── 📂 team/
+        │   │   │       │   ├── 📄 GetTeamsUseCase.kt
+        │   │   │       │   ├── 📄 AddTeamUseCase.kt
+        │   │   │       │   └── 📄 UpdateTeamUseCase.kt
+        │   │   │       ├── 📂 contestant/
+        │   │   │       │   ├── 📄 GetContestantsUseCase.kt
+        │   │   │       │   ├── 📄 AddContestantUseCase.kt
+        │   │   │       │   ├── 📄 UpdateContestantUseCase.kt
+        │   │   │       │   └── 📄 DeleteContestantUseCase.kt
+        │   │   │       ├── 📂 question/
+        │   │   │       │   ├── 📄 GetQuestionsUseCase.kt
+        │   │   │       │   ├── 📄 AddQuestionUseCase.kt
+        │   │   │       │   ├── 📄 UpdateQuestionUseCase.kt
+        │   │   │       │   ├── 📄 DeleteQuestionUseCase.kt
+        │   │   │       │   └── 📄 ImportQuestionsUseCase.kt
+        │   │   │       ├── 📂 session/
+        │   │   │       │   ├── 📄 StartDayUseCase.kt
+        │   │   │       │   ├── 📄 SubmitAnswerUseCase.kt
+        │   │   │       │   ├── 📄 FinishDayUseCase.kt
+        │   │   │       │   ├── 📄 UndoLastActionUseCase.kt
+        │   │   │       │   └── 📄 ResumeSessionUseCase.kt
+        │   │   │       ├── 📂 score/
+        │   │   │       │   ├── 📄 GetTeamTotalUseCase.kt
+        │   │   │       │   ├── 📄 GetContestantTotalUseCase.kt
+        │   │   │       │   └── 📄 GetLeaderboardUseCase.kt
+        │   │   │       ├── 📂 export/
+        │   │   │       │   ├── 📄 ExportPdfUseCase.kt
+        │   │   │       │   └── 📄 ExportExcelUseCase.kt
+        │   │   │       └── 📂 backup/
+        │   │   │           ├── 📄 BackupDatabaseUseCase.kt
+        │   │   │           └── 📄 RestoreDatabaseUseCase.kt
+        │   │   │
+        │   │   ├── 📂 data/                          ← تنفيذ البيانات
+        │   │   │   ├── 📂 local/
+        │   │   │   │   ├── 📂 db/
+        │   │   │   │   │   ├── 📄 AppDatabase.kt
+        │   │   │   │   │   ├── 📄 Converters.kt
+        │   │   │   │   │   ├── 📄 Migrations.kt
+        │   │   │   │   │   └── 📄 DatabaseSeeder.kt
+        │   │   │   │   ├── 📂 entity/
+        │   │   │   │   │   ├── 📄 TeamEntity.kt
+        │   │   │   │   │   ├── 📄 ContestantEntity.kt
+        │   │   │   │   │   ├── 📄 DayEntity.kt
+        │   │   │   │   │   ├── 📄 SectionEntity.kt
+        │   │   │   │   │   ├── 📄 AxisEntity.kt
+        │   │   │   │   │   ├── 📄 QuestionEntity.kt
+        │   │   │   │   │   ├── 📄 SessionAnswerEntity.kt
+        │   │   │   │   │   ├── 📄 ScoreTransactionEntity.kt
+        │   │   │   │   │   ├── 📄 TransferEntity.kt
+        │   │   │   │   │   └── 📄 OrderSubmissionEntity.kt
+        │   │   │   │   └── 📂 dao/
+        │   │   │   │       ├── 📄 TeamDao.kt
+        │   │   │   │       ├── 📄 ContestantDao.kt
+        │   │   │   │       ├── 📄 DayDao.kt
+        │   │   │   │       ├── 📄 SectionDao.kt
+        │   │   │   │       ├── 📄 AxisDao.kt
+        │   │   │   │       ├── 📄 QuestionDao.kt
+        │   │   │   │       ├── 📄 SessionAnswerDao.kt
+        │   │   │   │       ├── 📄 ScoreTransactionDao.kt
+        │   │   │   │       ├── 📄 TransferDao.kt
+        │   │   │   │       └── 📄 OrderSubmissionDao.kt
+        │   │   │   │
+        │   │   │   ├── 📂 repository/                ← تنفيذ المستودعات
+        │   │   │   │   ├── 📄 TeamRepositoryImpl.kt
+        │   │   │   │   ├── 📄 ContestantRepositoryImpl.kt
+        │   │   │   │   ├── 📄 DayRepositoryImpl.kt
+        │   │   │   │   ├── 📄 QuestionRepositoryImpl.kt
+        │   │   │   │   ├── 📄 SessionRepositoryImpl.kt
+        │   │   │   │   ├── 📄 ScoreRepositoryImpl.kt
+        │   │   │   │   └── 📄 SettingsRepositoryImpl.kt
+        │   │   │   │
+        │   │   │   ├── 📂 mapper/
+        │   │   │   │   ├── 📄 TeamMapper.kt
+        │   │   │   │   ├── 📄 ContestantMapper.kt
+        │   │   │   │   ├── 📄 DayMapper.kt
+        │   │   │   │   ├── 📄 QuestionMapper.kt
+        │   │   │   │   ├── 📄 SessionAnswerMapper.kt
+        │   │   │   │   └── 📄 ScoreTransactionMapper.kt
+        │   │   │   │
+        │   │   │   ├── 📂 io/                         ← استيراد/تصدير
+        │   │   │   │   ├── 📄 CsvQuestionParser.kt
+        │   │   │   │   ├── 📄 JsonQuestionParser.kt
+        │   │   │   │   ├── 📄 PdfExporter.kt
+        │   │   │   │   ├── 📄 ExcelExporter.kt
+        │   │   │   │   └── 📄 DatabaseBackupManager.kt
+        │   │   │   │
+        │   │   │   └── 📂 preferences/
+        │   │   │       ├── 📄 SettingsDataStore.kt
+        │   │   │       └── 📄 AppSettings.kt
+        │   │   │
+        │   │   └── 📂 presentation/                   ← الواجهات
+        │   │       ├── 📂 navigation/
+        │   │       │   ├── 📄 NavGraph.kt
+        │   │       │   ├── 📄 Screen.kt               ← sealed routes
+        │   │       │   └── 📄 NavExtensions.kt
+        │   │       │
+        │   │       ├── 📂 theme/
+        │   │       │   ├── 📄 Color.kt
+        │   │       │   ├── 📄 Theme.kt
+        │   │       │   ├── 📄 Type.kt
+        │   │       │   └── 📄 Shape.kt
+        │   │       │
+        │   │       ├── 📂 common/
+        │   │       │   ├── 📄 BaseViewModel.kt
+        │   │       │   └── 📂 components/
+        │   │       │       ├── 📄 AppButton.kt
+        │   │       │       ├── 📄 AppTopBar.kt
+        │   │       │       ├── 📄 LoadingIndicator.kt
+        │   │       │       ├── 📄 ErrorMessage.kt
+        │   │       │       ├── 📄 ConfirmDialog.kt
+        │   │       │       ├── 📄 EmptyState.kt
+        │   │       │       ├── 📄 TeamCard.kt
+        │   │       │       ├── 📄 ContestantChip.kt
+        │   │       │       └── 📄 ScoreBadge.kt
+        │   │       │
+        │   │       ├── 📂 screens/
+        │   │       │   ├── 📂 splash/
+        │   │       │   │   ├── 📄 SplashScreen.kt
+        │   │       │   │   └── 📄 SplashViewModel.kt
+        │   │       │   │
+        │   │       │   ├── 📂 home/
+        │   │       │   │   ├── 📄 HomeScreen.kt
+        │   │       │   │   ├── 📄 HomeViewModel.kt
+        │   │       │   │   └── 📄 HomeUiState.kt
+        │   │       │   │
+        │   │       │   ├── 📂 teams/
+        │   │       │   │   ├── 📄 TeamsScreen.kt
+        │   │       │   │   ├── 📄 TeamsViewModel.kt
+        │   │       │   │   ├── 📄 TeamDetailScreen.kt
+        │   │       │   │   ├── 📄 TeamDetailViewModel.kt
+        │   │       │   │   ├── 📄 AddEditTeamScreen.kt
+        │   │       │   │   └── 📄 AddEditTeamViewModel.kt
+        │   │       │   │
+        │   │       │   ├── 📂 contestants/
+        │   │       │   │   ├── 📄 ContestantsScreen.kt
+        │   │       │   │   ├── 📄 ContestantsViewModel.kt
+        │   │       │   │   ├── 📄 AddEditContestantScreen.kt
+        │   │       │   │   └── 📄 AddEditContestantViewModel.kt
+        │   │       │   │
+        │   │       │   ├── 📂 questions/
+        │   │       │   │   ├── 📄 QuestionsListScreen.kt
+        │   │       │   │   ├── 📄 QuestionsListViewModel.kt
+        │   │       │   │   ├── 📄 AddEditQuestionScreen.kt
+        │   │       │   │   ├── 📄 AddEditQuestionViewModel.kt
+        │   │       │   │   ├── 📄 ImportQuestionsScreen.kt
+        │   │       │   │   └── 📄 ImportQuestionsViewModel.kt
+        │   │       │   │
+        │   │       │   ├── 📂 days/
+        │   │       │   │   ├── 📄 DaysScreen.kt
+        │   │       │   │   └── 📄 DaysViewModel.kt
+        │   │       │   │
+        │   │       │   ├── 📂 session/
+        │   │       │   │   ├── 📄 SessionWizardScreen.kt
+        │   │       │   │   ├── 📄 SessionWizardViewModel.kt
+        │   │       │   │   ├── 📄 SessionUiState.kt
+        │   │       │   │   ├── 📂 section1/
+        │   │       │   │   │   ├── 📄 Section1Screen.kt
+        │   │       │   │   │   └── 📄 Section1ViewModel.kt
+        │   │       │   │   ├── 📂 section2/
+        │   │       │   │   │   ├── 📄 Section2Screen.kt
+        │   │       │   │   │   └── 📄 Section2ViewModel.kt
+        │   │       │   │   ├── 📂 section3/
+        │   │       │   │   │   ├── 📄 Section3Screen.kt
+        │   │       │   │   │   └── 📄 Section3ViewModel.kt
+        │   │       │   │   ├── 📂 section4/
+        │   │       │   │   │   ├── 📄 Section4Screen.kt
+        │   │       │   │   │   └── 📄 Section4ViewModel.kt
+        │   │       │   │   ├── 📂 section5/
+        │   │       │   │   │   ├── 📄 Section5Screen.kt
+        │   │       │   │   │   └── 📄 Section5ViewModel.kt
+        │   │       │   │   ├── 📂 section6/
+        │   │       │   │   │   ├── 📄 Section6Screen.kt
+        │   │       │   │   │   └── 📄 Section6ViewModel.kt
+        │   │       │   │   ├── 📂 section7/
+        │   │       │   │   │   ├── 📄 Section7Screen.kt
+        │   │       │   │   │   └── 📄 Section7ViewModel.kt
+        │   │       │   │   ├── 📂 section8/
+        │   │       │   │   │   ├── 📄 Section8Screen.kt
+        │   │       │   │   │   └── 📄 Section8ViewModel.kt
+        │   │       │   │   ├── 📂 section9/
+        │   │       │   │   │   ├── 📄 Section9Screen.kt
+        │   │       │   │   │   └── 📄 Section9ViewModel.kt
+        │   │       │   │   ├── 📄 DaySummaryScreen.kt
+        │   │       │   │   └── 📄 DaySummaryViewModel.kt
+        │   │       │   │
+        │   │       │   ├── 📂 results/
+        │   │       │   │   ├── 📄 LeaderboardScreen.kt
+        │   │       │   │   ├── 📄 LeaderboardViewModel.kt
+        │   │       │   │   ├── 📄 DailyResultsScreen.kt
+        │   │       │   │   ├── 📄 DailyResultsViewModel.kt
+        │   │       │   │   ├── 📄 ExportScreen.kt
+        │   │       │   │   └── 📄 ExportViewModel.kt
+        │   │       │   │
+        │   │       │   └── 📂 settings/
+        │   │       │       ├── 📄 SettingsScreen.kt
+        │   │       │       ├── 📄 SettingsViewModel.kt
+        │   │       │       ├── 📄 BackupScreen.kt
+        │   │       │       └── 📄 BackupViewModel.kt
+        │   │       │
+        │   │       └── 📂 util/
+        │   │           ├── 📄 DateUtils.kt
+        │   │           ├── 📄 NumberUtils.kt
+        │   │           ├── 📄 FileUtils.kt
+        │   │           └── 📄 Result.kt                ← Success/Failure
+        │   │
+        │   └── 📂 res/
+        │       ├── 📂 values/
+        │       │   ├── 📄 strings.xml
+        │       │   ├── 📄 colors.xml
+        │       │   ├── 📄 themes.xml
+        │       │   └── 📄 dimens.xml
+        │       ├── 📂 values-night/
+        │       │   └── 📄 themes.xml
+        │       ├── 📂 font/
+        │       │   ├── 📄 cairo_regular.ttf
+        │       │   ├── 📄 cairo_medium.ttf
+        │       │   └── 📄 cairo_bold.ttf
+        │       ├── 📂 drawable/
+        │       │   ├── 📄 ic_launcher_foreground.xml
+        │       │   ├── 📄 ic_home.xml
+        │       │   ├── 📄 ic_teams.xml
+        │       │   ├── 📄 ic_questions.xml
+        │       │   ├── 📄 ic_results.xml
+        │       │   ├── 📄 ic_settings.xml
+        │       │   └── 📄 ... (أيقونات أخرى)
+        │       ├── 📂 mipmap-anydpi-v26/
+        │       │   ├── 📄 ic_launcher.xml
+        │       │   └── 📄 ic_launcher_round.xml
+        │       └── 📂 xml/
+        │           ├── 📄 backup_rules.xml
+        │           └── 📄 data_extraction_rules.xml
+        │
+        ├── 📂 test/java/com/ramadan/quiz/          ← اختبارات Unit
+        │   ├── 📂 domain/scoring/
+        │   │   ├── 📄 ScoreEngineTest.kt
+        │   │   ├── 📄 ScoringRulesTest.kt
+        │   │   └── 📄 Section1ScorerTest.kt ... Section9ScorerTest.kt
+        │   ├── 📂 domain/usecase/
+        │   │   └── 📄 ...UseCaseTest.kt (لكل UseCase)
+        │   └── 📂 presentation/
+        │       └── 📄 ...ViewModelTest.kt
+        │
+        └── 📂 androidTest/java/com/ramadan/quiz/  ← اختبارات Instrumentation
+            ├── 📂 data/local/db/
+            │   ├── 📄 AppDatabaseTest.kt
+            │   └── 📄 ...DaoTest.kt (لكل DAO)
+            └── 📂 presentation/
+                └── 📄 SessionE2ETest.kt
+```
+
+---
+
+📦 2. ملفات الإعداد (Build Files)
+
+📄 gradle/libs.versions.toml
+
+```toml
+[versions]
+kotlin = "1.9.22"
+compose-bom = "2024.02.00"
+hilt = "2.50"
+room = "2.6.1"
+navigation = "2.7.6"
+datastore = "1.0.0"
+coroutines = "1.7.3"
+itext = "7.2.5"
+poi = "5.2.5"
+junit5 = "5.10.1"
+mockk = "1.13.9"
+turbine = "1.0.0"
+
+[libraries]
+# Compose
+compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
+compose-ui = { module = "androidx.compose.ui:ui" }
+compose-material3 = { module = "androidx.compose.material3:material3" }
+compose-tooling = { module = "androidx.compose.ui:ui-tooling" }
+compose-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
+compose-icons = { module = "androidx.compose.material:material-icons-extended" }
+
+# Lifecycle & ViewModel
+lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version = "2.7.0" }
+lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version = "2.7.0" }
+
+# Hilt
+hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "hilt" }
+hilt-compiler = { module = "com.google.dagger:hilt-android-compiler", version.ref = "hilt" }
+hilt-navigation-compose = { module = "androidx.hilt:hilt-navigation-compose", version = "1.1.0" }
+
+# Room
+room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
+room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
+room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
+room-testing = { module = "androidx.room:room-testing", version.ref = "room" }
+
+# Navigation
+navigation-compose = { module = "androidx.navigation:navigation-compose", version.ref = "navigation" }
+
+# DataStore
+datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
+
+# Coroutines
+coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+
+# Export
+itext = { module = "com.itextpdf:itext7-core", version.ref = "itext" }
+poi = { module = "org.apache.poi:poi-ooxml", version.ref = "poi" }
+
+# Testing
+junit5 = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit5" }
+mockk = { module = "io.mockk:mockk", version.ref = "mockk" }
+turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }
+coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+```
+
+📄 app/build.gradle.kts
+
+```kotlin
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.hilt)
+    alias(libs.plugins.ksp)
+}
+
+android {
+    namespace = "com.ramadan.quiz"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "com.ramadan.quiz"
+        minSdk = 24
+        targetSdk = 34
+        versionCode = 1
+        versionName = "1.0.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+    buildFeatures { compose = true }
+    composeOptions { kotlinCompilerExtensionVersion = "1.5.8" }
+}
+
+dependencies {
+    // Compose
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.material3)
+    implementation(libs.compose.tooling.preview)
+    implementation(libs.compose.icons)
+    debugImplementation(libs.compose.tooling)
+
+    // Lifecycle
+    implementation(libs.lifecycle.viewmodel.compose)
+    implementation(libs.lifecycle.runtime.compose)
+
+    // Hilt
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)
+    implementation(libs.hilt.navigation.compose)
+
+    // Room
+    implementation(libs.room.runtime)
+    implementation(libs.room.ktx)
+    ksp(libs.room.compiler)
+
+    // Navigation
+    implementation(libs.navigation.compose)
+
+    // DataStore
+    implementation(libs.datastore.preferences)
+
+    // Coroutines
+    implementation(libs.coroutines.core)
+    implementation(libs.coroutines.android)
+
+    // Export
+    implementation(libs.itext)
+    implementation(libs.poi)
+
+    // Testing
+    testImplementation(libs.junit5)
+    testImplementation(libs.mockk)
+    testImplementation(libs.turbine)
+    testImplementation(libs.coroutines.test)
+    androidTestImplementation(libs.room.testing)
+}
+```
+
+---
+
+💉 3. طبقة DI (حقن التبعيات)
+
+📄 di/DatabaseModule.kt
+
+```kotlin
+@Module
+@InstallIn(SingletonComponent::class)
+object DatabaseModule {
+
+    @Provides
+    @Singleton
+    fun provideAppDatabase(@ApplicationContext ctx: Context): AppDatabase =
+        Room.databaseBuilder(ctx, AppDatabase::class.java, "ramadan_quiz.db")
+            .addMigrations(*Migrations.ALL)
+            .addCallback(DatabaseSeeder())
+            .build()
+
+    @Provides fun provideTeamDao(db: AppDatabase): TeamDao = db.teamDao()
+    @Provides fun provideContestantDao(db: AppDatabase): ContestantDao = db.contestantDao()
+    @Provides fun provideDayDao(db: AppDatabase): DayDao = db.dayDao()
+    @Provides fun provideQuestionDao(db: AppDatabase): QuestionDao = db.questionDao()
+    @Provides fun provideSessionAnswerDao(db: AppDatabase): SessionAnswerDao = db.sessionAnswerDao()
+    @Provides fun provideScoreTransactionDao(db: AppDatabase): ScoreTransactionDao = db.scoreTransactionDao()
+    @Provides fun provideTransferDao(db: AppDatabase): TransferDao = db.transferDao()
+    @Provides fun provideOrderSubmissionDao(db: AppDatabase): OrderSubmissionDao = db.orderSubmissionDao()
+}
+```
+
+📄 di/RepositoryModule.kt
+
+```kotlin
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class RepositoryModule {
+
+    @Binds @Singleton
+    abstract fun bindTeamRepository(impl: TeamRepositoryImpl): TeamRepository
+
+    @Binds @Singleton
+    abstract fun bindContestantRepository(impl: ContestantRepositoryImpl): ContestantRepository
+
+    @Binds @Singleton
+    abstract fun bindDayRepository(impl: DayRepositoryImpl): DayRepository
+
+    @Binds @Singleton
+    abstract fun bindQuestionRepository(impl: QuestionRepositoryImpl): QuestionRepository
+
+    @Binds @Singleton
+    abstract fun bindSessionRepository(impl: SessionRepositoryImpl): SessionRepository
+
+    @Binds @Singleton
+    abstract fun bindScoreRepository(impl: ScoreRepositoryImpl): ScoreRepository
+
+    @Binds @Singleton
+    abstract fun bindSettingsRepository(impl: SettingsRepositoryImpl): SettingsRepository
+
+    @Binds @Singleton
+    abstract fun bindScoreEngine(impl: ScoreEngineImpl): ScoreEngine
+}
+```
+
+---
+
+🎯 4. طبقة Domain (النموذج النقي)
+
+📄 domain/model/Team.kt
+
+```kotlin
+data class Team(
+    val id: Int,
+    val name: String,
+    val color: String,
+    val totalPoints: Int = 0
+)
+```
+
+📄 domain/model/ScoreEvent.kt (sealed class — قلب المحرك)
+
+```kotlin
+sealed class ScoreEvent {
+    abstract val dayId: Int
+    abstract val sectionId: Int
+
+    data class CorrectAnswer(
+        override val dayId: Int,
+        override val sectionId: Int,
+        val questionId: Int,
+        val contestantId: Int?,
+        val teamId: Int?,
+        val points: Int,
+        val reason: String
+    ) : ScoreEvent()
+
+    data class WrongAnswer(
+        override val dayId: Int,
+        override val sectionId: Int,
+        val questionId: Int,
+        val contestantId: Int?,
+        val teamId: Int?,
+        val penalty: Int,
+        val reason: String
+    ) : ScoreEvent()
+
+    data class TeamBonus(
+        override val dayId: Int,
+        override val sectionId: Int,
+        val teamId: Int,
+        val points: Int,
+        val reason: String
+    ) : ScoreEvent()
+
+    data class Transfer(
+        override val dayId: Int,
+        override val sectionId: Int,
+        val fromTeamId: Int,
+        val toTeamId: Int,
+        val points: Int,
+        val reason: String
+    ) : ScoreEvent()
+
+    data class ManualAdjustment(
+        override val dayId: Int,
+        override val sectionId: Int,
+        val teamId: Int?,
+        val contestantId: Int?,
+        val delta: Int,
+        val reason: String
+    ) : ScoreEvent()
+}
+```
+
+📄 domain/repository/TeamRepository.kt
+
+```kotlin
+interface TeamRepository {
+    fun observeTeams(): Flow<List<Team>>
+    suspend fun getTeam(id: Int): Team?
+    suspend fun addTeam(team: Team): Long
+    suspend fun updateTeam(team: Team)
+    suspend fun deleteTeam(id: Int)
+}
+```
+
+📄 domain/scoring/ScoreEngine.kt
+
+```kotlin
+interface ScoreEngine {
+    /**
+     * يطبّق الحدث ويسجّل الحركة داخل Transaction واحدة.
+     * يُرجع ScoreResult مع تفاصيل ما تم.
+     */
+    suspend fun apply(event: ScoreEvent): ScoreResult
+
+    /**
+     * يعكس حركة سابقة (لا يحذفها، بل يضيف حركة معاكسة).
+     */
+    suspend fun reverse(transactionId: Long, reason: String = "تراجع"): ScoreResult
+
+    /** مجموع نقاط الفريق (Flow تفاعلي) */
+    fun teamTotal(teamId: Int): Flow<Int>
+
+    /** مجموع نقاط متسابق */
+    fun contestantTotal(contestantId: Int): Flow<Int>
+}
+```
+
+📄 domain/scoring/ScoringRules.kt
+
+```kotlin
+object ScoringRules {
+    // الفقرة 1 - جماعية
+    const val S1_CORRECT_CONTESTANT = 2
+    const val S1_CORRECT_TEAM = 2
+    const val S1_WRONG_CONTESTANT = -1
+    const val S1_WRONG_TEAM = -1
+    const val S1_ALL_ANSWERED_TEAM_BONUS = 10
+    const val S1_NONE_ANSWERED_TEAM_PENALTY = -5
+
+    // الفقرة 2 - فردية
+    const val S2_CORRECT_CONTESTANT = 1
+    const val S2_CORRECT_TEAM = 1
+    const val S2_WRONG_CONTESTANT = -1
+    const val S2_WRONG_TEAM = -1
+    const val S2_FULL_SESSION_BONUS = 4
+    const val S2_FULL_SESSION_PENALTY = -3
+
+    // الفقرة 5 - صح/خطأ
+    const val S5_CORRECT = 1
+
+    // الفقرة 6 - ترتيب
+    const val S6_FIRST_CORRECT_TEAM = 5
+    const val S6_FIRST_CORRECT_BONUS = 1
+
+    // ... إلخ (تُحسم كلها في SCORING_RULES.md)
+}
+```
+
+📄 domain/usecase/team/GetTeamsUseCase.kt
+
+```kotlin
+class GetTeamsUseCase @Inject constructor(
+    private val repository: TeamRepository
+) {
+    operator fun invoke(): Flow<List<Team>> = repository.observeTeams()
+}
+```
+
+---
+
+💾 5. طبقة Data
+
+📄 data/local/entity/TeamEntity.kt
+
+```kotlin
+@Entity(tableName = "teams")
+data class TeamEntity(
+    @PrimaryKey val id: Int,
+    @ColumnInfo(name = "name") val name: String,
+    @ColumnInfo(name = "color") val color: String,
+    @ColumnInfo(name = "total_points", defaultValue = "0") val totalPoints: Int = 0
+)
+```
+
+📄 data/local/entity/ScoreTransactionEntity.kt
+
+```kotlin
+@Entity(
+    tableName = "score_transactions",
+    foreignKeys = [
+        ForeignKey(entity = DayEntity::class, parentColumns = ["id"], childColumns = ["day_id"]),
+        ForeignKey(entity = TeamEntity::class, parentColumns = ["id"], childColumns = ["team_id"]),
+        ForeignKey(entity = ContestantEntity::class, parentColumns = ["id"], childColumns = ["contestant_id"])
+    ],
+    indices = [Index("day_id"), Index("team_id"), Index("contestant_id")]
+)
+data class ScoreTransactionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "day_id") val dayId: Int,
+    @ColumnInfo(name = "section_id") val sectionId: Int,
+    @ColumnInfo(name = "team_id") val teamId: Int?,
+    @ColumnInfo(name = "contestant_id") val contestantId: Int?,
+    @ColumnInfo(name = "delta") val delta: Int,
+    @ColumnInfo(name = "reason") val reason: String,
+    @ColumnInfo(name = "related_answer_id") val relatedAnswerId: Long? = null,
+    @ColumnInfo(name = "is_reversed", defaultValue = "0") val isReversed: Boolean = false,
+    @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis()
+)
+```
+
+📄 data/local/dao/TeamDao.kt
+
+```kotlin
+@Dao
+interface TeamDao {
+    @Query("SELECT * FROM teams ORDER BY id ASC")
+    fun observeAll(): Flow<List<TeamEntity>>
+
+    @Query("SELECT * FROM teams WHERE id = :id")
+    suspend fun getById(id: Int): TeamEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(team: TeamEntity): Long
+
+    @Update
+    suspend fun update(team: TeamEntity)
+
+    @Query("DELETE FROM teams WHERE id = :id")
+    suspend fun delete(id: Int)
+
+    @Query("""
+        UPDATE teams 
+        SET total_points = COALESCE(
+            (SELECT SUM(delta) FROM score_transactions 
+             WHERE team_id = :teamId AND is_reversed = 0), 0
+        )
+        WHERE id = :teamId
+    """)
+    suspend fun recalculateTotal(teamId: Int)
+}
+```
+
+📄 data/local/db/AppDatabase.kt
+
+```kotlin
+@Database(
+    entities = [
+        TeamEntity::class,
+        ContestantEntity::class,
+        DayEntity::class,
+        SectionEntity::class,
+        AxisEntity::class,
+        QuestionEntity::class,
+        SessionAnswerEntity::class,
+        ScoreTransactionEntity::class,
+        TransferEntity::class,
+        OrderSubmissionEntity::class
+    ],
+    version = 1,
+    exportSchema = true
+)
+@TypeConverters(Converters::class)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun teamDao(): TeamDao
+    abstract fun contestantDao(): ContestantDao
+    abstract fun dayDao(): DayDao
+    abstract fun sectionDao(): SectionDao
+    abstract fun axisDao(): AxisDao
+    abstract fun questionDao(): QuestionDao
+    abstract fun sessionAnswerDao(): SessionAnswerDao
+    abstract fun scoreTransactionDao(): ScoreTransactionDao
+    abstract fun transferDao(): TransferDao
+    abstract fun orderSubmissionDao(): OrderSubmissionDao
+}
+```
+
+📄 data/local/db/DatabaseSeeder.kt
+
+```kotlin
+class DatabaseSeeder : RoomDatabase.Callback() {
+    override fun onCreate(db: SupportSQLiteDatabase) {
+        super.onCreate(db)
+        // 1. فريقان افتراضيان
+        db.execSQL("INSERT INTO teams (id, name, color) VALUES (1, 'الفريق الأول', '#1976D2')")
+        db.execSQL("INSERT INTO teams (id, name, color) VALUES (2, 'الفريق الثاني', '#D32F2F')")
+        // 2. الفقرات التسع
+        db.execSQL("INSERT INTO sections (id, name, type) VALUES (1, 'الفقرة الجماعية', 'COLLECTIVE')")
+        db.execSQL("INSERT INTO sections (id, name, type) VALUES (2, 'الفقرة الفردية', 'INDIVIDUAL')")
+        // ... إلخ للفقرات 3-9
+        // 3. الأيام 1..30
+        for (i in 1..30) {
+            db.execSQL("INSERT INTO days (id, status) VALUES ($i, 'pending')")
+        }
+    }
+}
+```
+
+📄 data/repository/TeamRepositoryImpl.kt
+
+```kotlin
+class TeamRepositoryImpl @Inject constructor(
+    private val dao: TeamDao
+) : TeamRepository {
+
+    override fun observeTeams(): Flow<List<Team>> =
+        dao.observeAll().map { list -> list.map { it.toDomain() } }
+
+    override suspend fun getTeam(id: Int): Team? = dao.getById(id)?.toDomain()
+
+    override suspend fun addTeam(team: Team): Long = dao.insert(team.toEntity())
+
+    override suspend fun updateTeam(team: Team) = dao.update(team.toEntity())
+
+    override suspend fun deleteTeam(id: Int) = dao.delete(id)
+}
+```
+
+---
+
+🎨 6. طبقة Presentation (الواجهات)
+
+📄 MainActivity.kt
+
+```kotlin
+@AndroidEntryPoint
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            RamadanQuizTheme {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    RamadanQuizNavGraph()
+                }
+            }
+        }
+    }
+}
+```
+
+📄 RamadanQuizApp.kt
+
+```kotlin
+@HiltAndroidApp
+class RamadanQuizApp : Application()
+```
+
+📄 presentation/navigation/Screen.kt
+
+```kotlin
+sealed class Screen(val route: String) {
+    object Splash : Screen("splash")
+    object Home : Screen("home")
+    object Teams : Screen("teams")
+    object TeamDetail : Screen("team/{teamId}") {
+        fun create(teamId: Int) = "team/$teamId"
+    }
+    object Contestants : Screen("contestants")
+    object Questions : Screen("questions")
+    object Days : Screen("days")
+    object Session : Screen("session/{dayId}") {
+        fun create(dayId: Int) = "session/$dayId"
+    }
+    object Leaderboard : Screen("leaderboard")
+    object Settings : Screen("settings")
+}
+```
+
+📄 presentation/navigation/NavGraph.kt
+
+```kotlin
+@Composable
+fun RamadanQuizNavGraph(navController: NavHostController = rememberNavController()) {
+    NavHost(navController, startDestination = Screen.Splash.route) {
+
+        composable(Screen.Splash.route) {
+            SplashScreen(onNavigateHome = {
+                navController.navigate(Screen.Home.route) {
+                    popUpTo(Screen.Splash.route) { inclusive = true }
+                }
+            })
+        }
+
+        composable(Screen.Home.route) {
+            HomeScreen(
+                onTeams = { navController.navigate(Screen.Teams.route) },
+                onQuestions = { navController.navigate(Screen.Questions.route) },
+                onDays = { navController.navigate(Screen.Days.route) },
+                onLeaderboard = { navController.navigate(Screen.Leaderboard.route) },
+                onSettings = { navController.navigate(Screen.Settings.route) }
+            )
+        }
+
+        composable(Screen.Session.route) { backStackEntry ->
+            val dayId = backStackEntry.arguments?.getString("dayId")?.toInt() ?: 1
+            SessionWizardScreen(dayId = dayId, onFinish = { navController.popBackStack() })
+        }
+
+        // ... باقي الشاشات
+    }
+}
+```
+
+📄 presentation/screens/teams/TeamsViewModel.kt
+
+```kotlin
+@HiltViewModel
+class TeamsViewModel @Inject constructor(
+    getTeams: GetTeamsUseCase
+) : ViewModel() {
+
+    val teams: StateFlow<List<Team>> = getTeams()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+}
+```
+
+📄 presentation/screens/teams/TeamsScreen.kt
+
+```kotlin
+@Composable
+fun TeamsScreen(
+    viewModel: TeamsViewModel = hiltViewModel(),
+    onTeamClick: (Int) -> Unit
+) {
+    val teams by viewModel.teams.collectAsStateWithLifecycle()
+
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("الفرق", style = MaterialTheme.typography.headlineLarge)
+        Spacer(Modifier.height(16.dp))
+        teams.forEach { team ->
+            TeamCard(team = team, onClick = { onTeamClick(team.id) })
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+```
+
+---
+
+⚙️ 7. استخدام ScoreEngine في الفقرة 1 (نموذج)
+
+📄 presentation/screens/session/section1/Section1ViewModel.kt
+
+```kotlin
+@HiltViewModel
+class Section1ViewModel @Inject constructor(
+    private val scoreEngine: ScoreEngine,
+    private val questionRepo: QuestionRepository,
+    savedStateHandle: SavedStateHandle
+) : ViewModel() {
+
+    private val dayId: Int = checkNotNull(savedStateHandle["dayId"])
+    private val _state = MutableStateFlow(Section1UiState())
+    val state = _state.asStateFlow()
+
+    fun submitAnswer(
+        contestantId: Int,
+        teamId: Int,
+        questionId: Int,
+        isCorrect: Boolean
+    ) = viewModelScope.launch {
+        val event = if (isCorrect) {
+            ScoreEvent.CorrectAnswer(
+                dayId = dayId,
+                sectionId = 1,
+                questionId = questionId,
+                contestantId = contestantId,
+                teamId = teamId,
+                points = ScoringRules.S1_CORRECT_CONTESTANT,
+                reason = "إجابة صحيحة - فقرة 1"
+            )
+        } else {
+            ScoreEvent.WrongAnswer(
+                dayId = dayId,
+                sectionId = 1,
+                questionId = questionId,
+                contestantId = contestantId,
+                teamId = teamId,
+                penalty = ScoringRules.S1_WRONG_CONTESTANT,
+                reason = "إجابة خاطئة - فقرة 1"
+            )
+        }
+        val result = scoreEngine.apply(event)
+        _state.update { it.copy(lastResult = result) }
+    }
+}
+```
+
+---
+
+📊 8. جدول ملخص توزيع الملفات
+
+الطبقة عدد الملفات الوصف
+Root & Build ~10 Gradle، إعدادات، وثائق
+DI 5 وحدات Hilt
+Domain/Model 14 كيانات + sealed classes + enums
+Domain/Repository 7 واجهات المستودعات
+Domain/Scoring 4 محرك النقاط + القواعد
+Domain/UseCase ~25 حالة استخدام
+Data/Entity 10 جداول Room
+Data/DAO 10 استعلامات Room
+Data/Database 4 AppDatabase، Converters، Migrations، Seeder
+Data/RepositoryImpl 7 تنفيذ المستودعات
+Data/Mapper 6 تحويل Entity ↔ Domain
+Data/IO 5 CSV، JSON، PDF، Excel، Backup
+Data/Preferences 2 DataStore
+Presentation/Navigation 3 NavGraph، Routes
+Presentation/Theme 4 ألوان، خطوط، أنماط
+Presentation/Components 9 مكونات مشتركة
+Presentation/Screens ~45 20 شاشة + ViewModels
+Presentation/Util 4 أدوات مساعدة
+Resources ~15 نصوص، ألوان، أيقونات
+Tests ~25 Unit + Instrumentation
+الإجمالي ~215 ملف 
+
+ملاحظة: العدد يشمل الملفات المولّدة تلقائيًا (.ttf، الأيقونات، إلخ). الملفات المكتوبة يدويًا ~150.
+
+---
+
+🗺️ 9. خريطة التبعيات بين الطبقات (Dependency Flow)
+
+```
+┌──────────────────────────────────────────────────────┐
+│                  presentation/                       │
+│  (Screens → ViewModels → UseCases)                   │
+│  لا تعرف شيئًا عن Room أو SQL                        │
+└─────────────────────┬────────────────────────────────┘
+                      │ يعتمد على
+                      ▼
+┌──────────────────────────────────────────────────────┐
+│                    domain/                           │
+│  (Models, Repositories interfaces, UseCases, Engine) │
+│  نقي تمامًا — لا يستورد android.*                    │
+└─────────────────────┬────────────────────────────────┘
+                      │ يُنفَّذ بواسطة
+                      ▼
+┌──────────────────────────────────────────────────────┐
+│                     data/                            │
+│  (RepositoriesImpl → DAOs → Room → SQLite)           │
+│  + IO (CSV/PDF/Excel) + DataStore                    │
+└──────────────────────────────────────────────────────┘
+
+     di/ يربط كل هذا عبر Hilt (Binds & Provides)
+```
+
+قاعدة ذهبية:
+
+· presentation ➜ domain ✅
+· data ➜ domain ✅
+· domain ➜ data ❌ ممنوع
+· domain ➜ android.* ❌ ممنوع
+
+---
+
+🚀 الخطوة التالية
+
+هذا المخطط الكامل يعطيك صورة شاملة عن كل ملف في المشروع. الآن علينا أن نبدأ التنفيذ الفعلي للمرحلة الأولى.
+
+أقترح البدء بـ:
+
+1. المرحلة 0 — أرسل لك محتوى كامل لـ: build.gradle.kts + libs.versions.toml + AndroidManifest.xml + RamadanQuizApp.kt + MainActivity.kt جاهزة للنسخ.
+2. ثم المرحلة 1 — أكتب لك كل ملفات data/local/ (10 Entities + 10 DAOs + AppDatabase + Converters + Seeder) جاهزة للصق.
+3. ثم المرحلة 2 — أكتب كل ملفات domain/model/ و domain/repository/.
+4. ... وهكذا حتى نهاية المشروع.
+
+هل نبدأ بالمرحلة 0 الآن؟ قل "نعم ابدأ" وسأرسل لك كل ملفات التأسيس جاهزة للنسخ المباشر.

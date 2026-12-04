@@ -1,0 +1,2051 @@
+🎯 المرحلة 4 — بنك الأسئلة + المحاور + الاستيراد (CSV/JSON)
+
+📋 ملخص المرحلة
+
+هذه المرحلة تبني الجزء الأكبر من محتوى المسابقة — بنك الأسئلة. ستنجز:
+
+· Data: QuestionRepository + AxisRepository + Parsers (CSV/JSON).
+· Domain: 7 UseCases لإدارة الأسئلة والمحاور + الاستيراد الذري.
+· Presentation: 3 شاشات كاملة (قائمة الأسئلة، إضافة/تعديل سؤال، استيراد مع معاينة).
+· UX Pro: بحث فوري، فلترة بالفقرة والمحور، معاينة الاستيراد قبل الحفظ.
+
+قاعدة التصميم: المحور (Axis) اختياري ويظهر فقط عند اختيار الفقرة الأولى (الجماعية). بقية الفقرات لا تحتاج محاور.
+
+---
+
+✅ Pre-Check
+
+تأكد من وجود هذه الكيانات (من المراحل السابقة). إن اختلفت، أرسل لي محتواها لأكيّف الـ Mappers:
+
+```kotlin
+// QuestionEntity
+@Entity(tableName = "questions", indices = [Index("section_id"), Index("axis_id")])
+data class QuestionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    @ColumnInfo(name = "section_id") val sectionId: Int,
+    @ColumnInfo(name = "axis_id") val axisId: Int? = null,
+    val text: String,
+    @ColumnInfo(name = "correct_answer") val correctAnswer: String,
+    val difficulty: Int = 1,
+    val points: Int = 1
+)
+
+// AxisEntity
+@Entity(tableName = "axes")
+data class AxisEntity(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val name: String
+)
+
+// SectionEntity
+@Entity(tableName = "sections")
+data class SectionEntity(
+    @PrimaryKey val id: Int,
+    val name: String,
+    val type: String
+)
+```
+
+Models في Domain (domain/model/Question.kt و Axis.kt و Section.kt):
+
+```kotlin
+data class Question(
+    val id: Int = 0,
+    val sectionId: Int,
+    val axisId: Int? = null,
+    val text: String,
+    val correctAnswer: String,
+    val difficulty: Int = 1,
+    val points: Int = 1
+)
+data class Axis(val id: Int = 0, val name: String)
+data class Section(val id: Int, val name: String, val type: SectionType)
+```
+
+DAOs الموجودة — تأكد من وجود questionDao(), axisDao(), sectionDao() في AppDatabase.
+
+---
+
+📁 قائمة الملفات (22 ملفًا)
+
+# الملف الطبقة
+1 domain/model/QuestionImport.kt Domain
+2 domain/repository/QuestionRepository.kt Domain
+3 domain/repository/AxisRepository.kt Domain
+4 data/io/QuestionParser.kt (واجهة + نتيجة) Data
+5 data/io/CsvQuestionParser.kt Data
+6 data/io/JsonQuestionParser.kt Data
+7 data/local/dao/QuestionDao.kt (تحديث شامل) Data
+8 data/local/dao/AxisDao.kt Data
+9 data/mapper/QuestionMapper.kt Data
+10 data/mapper/AxisMapper.kt Data
+11 data/repository/QuestionRepositoryImpl.kt Data
+12 data/repository/AxisRepositoryImpl.kt Data
+13-17 5 UseCases (question) Domain
+18-19 2 UseCases (axis) Domain
+20 di/RepositoryModule.kt (تحديث) DI
+21-24 2 Screens + 2 VMs (questions) UI
+25-28 2 Screens + 2 VMs (import) UI
+29 NavGraph.kt (تحديث) Nav
+
+---
+
+🗂️ 1. طبقة Domain
+
+📄 domain/model/QuestionImport.kt
+
+```kotlin
+package com.ramadan.quiz.domain.model
+
+/**
+ * سؤال "مسودة" — يُستخدم في الاستيراد قبل أن يصبح Question كاملًا.
+ * axisName نصّي لأنه قد يكون سؤالًا جديدًا لم يُنشأ محوره بعد.
+ */
+data class QuestionImport(
+    val sectionId: Int,
+    val axisName: String?,
+    val text: String,
+    val correctAnswer: String,
+    val difficulty: Int = 1,
+    val points: Int = 1
+)
+```
+
+📄 domain/repository/QuestionRepository.kt
+
+```kotlin
+package com.ramadan.quiz.domain.repository
+
+import com.ramadan.quiz.domain.model.Question
+import com.ramadan.quiz.domain.model.QuestionImport
+import kotlinx.coroutines.flow.Flow
+
+interface QuestionRepository {
+    fun observeQuestions(): Flow<List<Question>>
+    fun observeQuestionsBySection(sectionId: Int): Flow<List<Question>>
+    fun observeQuestion(id: Int): Flow<Question?>
+    suspend fun getQuestion(id: Int): Question?
+    suspend fun addQuestion(question: Question): Long
+    suspend fun updateQuestion(question: Question)
+    suspend fun deleteQuestion(id: Int)
+    suspend fun countBySection(sectionId: Int): Int
+
+    /**
+     * استيراد دفعة كاملة داخل معاملة واحدة (all-or-nothing).
+     * ينشئ المحاور غير الموجودة تلقائيًا.
+     * @return عدد الأسئلة المُدرجة
+     */
+    suspend fun importQuestions(items: List<QuestionImport>): Int
+}
+```
+
+📄 domain/repository/AxisRepository.kt
+
+```kotlin
+package com.ramadan.quiz.domain.repository
+
+import com.ramadan.quiz.domain.model.Axis
+import kotlinx.coroutines.flow.Flow
+
+interface AxisRepository {
+    fun observeAxes(): Flow<List<Axis>>
+    suspend fun getAxis(id: Int): Axis?
+    suspend fun findByName(name: String): Axis?
+    suspend fun addAxis(axis: Axis): Long
+    suspend fun updateAxis(axis: Axis)
+    suspend fun deleteAxis(id: Int)
+}
+```
+
+---
+
+🗂️ 2. طبقة Data — Parsers
+
+📄 data/io/QuestionParser.kt
+
+```kotlin
+package com.ramadan.quiz.data.io
+
+import com.ramadan.quiz.domain.model.QuestionImport
+
+/**
+ * نتيجة تحليل ملف.
+ */
+data class ParseResult(
+    val valid: List<ParsedQuestion>,
+    val errors: List<ParseError>
+) {
+    val totalRows: Int get() = valid.size + errors.size
+    val isValid: Boolean get() = errors.isEmpty() && valid.isNotEmpty()
+}
+
+data class ParsedQuestion(
+    val rowNumber: Int,
+    val data: QuestionImport
+)
+
+data class ParseError(
+    val rowNumber: Int,
+    val message: String
+)
+
+/**
+ * واجهة مشتركة لكل أنواع المحللات.
+ */
+interface QuestionParser {
+    /** الامتدادات المدعومة (بدون نقطة). */
+    val supportedExtensions: List<String>
+
+    /** يحلل المحتوى النصي ويعيد النتيجة. */
+    fun parse(content: String): ParseResult
+}
+```
+
+📄 data/io/CsvQuestionParser.kt
+
+```kotlin
+package com.ramadan.quiz.data.io
+
+import com.ramadan.quiz.domain.model.QuestionImport
+import javax.inject.Inject
+
+/**
+ * محلل CSV متوافق مع RFC 4180 (يدعم الاقتباس واستخدام الفواصل داخله).
+ * الأعمدة المطلوبة:
+ *   section_id, axis, text, correct_answer, [difficulty], [points]
+ *
+ * - السطر الأول = الترويسة (تُتجاهل).
+ * - الأسطر الفارغة تُتجاهل.
+ * - axis اختياري (فارغ = null).
+ * - difficulty وpoints اختياريان (افتراضي 1).
+ *
+ * ⚠️ القيود: لا يدعم الأسطر المتعددة داخل حقل مُقتبس. كل سؤال في سطر واحد.
+ */
+class CsvQuestionParser @Inject constructor() : QuestionParser {
+
+    override val supportedExtensions: List<String> = listOf("csv")
+
+    override fun parse(content: String): ParseResult {
+        val valid = mutableListOf<ParsedQuestion>()
+        val errors = mutableListOf<ParseError>()
+
+        val lines = content.lines()
+        if (lines.size < 2) {
+            return ParseResult(
+                valid = emptyList(),
+                errors = listOf(ParseError(0, "الملف فارغ أو يحتوي على ترويسة فقط"))
+            )
+        }
+
+        val headers = parseCsvLine(lines[0]).map { it.trim().lowercase() }
+        val idxSection = headers.indexOfFirst { it == "section_id" || it == "section" }
+        val idxAxis = headers.indexOfFirst { it == "axis" || it == "المحور" }
+        val idxText = headers.indexOfFirst { it == "text" || it == "question" || it == "السؤال" }
+        val idxAnswer = headers.indexOfFirst { it == "correct_answer" || it == "answer" || it == "الإجابة" }
+        val idxDifficulty = headers.indexOfFirst { it == "difficulty" }
+        val idxPoints = headers.indexOfFirst { it == "points" }
+
+        if (idxSection == -1 || idxText == -1 || idxAnswer == -1) {
+            return ParseResult(
+                valid = emptyList(),
+                errors = listOf(
+                    ParseError(
+                        1,
+                        "الترويسة يجب أن تحتوي على: section_id, text, correct_answer"
+                    )
+                )
+            )
+        }
+
+        lines.drop(1).forEachIndexed { i, raw ->
+            val rowNumber = i + 2   // السطر الفعلي في الملف
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return@forEachIndexed
+
+            try {
+                val cols = parseCsvLine(trimmed)
+                fun col(idx: Int): String? =
+                    if (idx in cols.indices) cols[idx].trim().ifEmpty { null } else null
+
+                val sectionIdStr = col(idxSection)
+                    ?: throw IllegalArgumentException("section_id مفقود")
+                val sectionId = sectionIdStr.toIntOrNull()
+                    ?: throw IllegalArgumentException("section_id ليس رقمًا: $sectionIdStr")
+                if (sectionId !in 1..9) {
+                    throw IllegalArgumentException("section_id خارج النطاق 1..9: $sectionId")
+                }
+
+                val text = col(idxText)
+                    ?: throw IllegalArgumentException("نص السؤال مفقود")
+                val answer = col(idxAnswer)
+                    ?: throw IllegalArgumentException("الإجابة الصحيحة مفقودة")
+
+                val difficulty = col(idxDifficulty)?.toIntOrNull() ?: 1
+                val points = col(idxPoints)?.toIntOrNull() ?: defaultPointsFor(sectionId)
+
+                valid += ParsedQuestion(
+                    rowNumber = rowNumber,
+                    data = QuestionImport(
+                        sectionId = sectionId,
+                        axisName = col(idxAxis),
+                        text = text,
+                        correctAnswer = answer,
+                        difficulty = difficulty.coerceIn(1, 3),
+                        points = points.coerceAtLeast(1)
+                    )
+                )
+            } catch (e: Exception) {
+                errors += ParseError(rowNumber, e.message ?: "خطأ غير معروف")
+            }
+        }
+
+        return ParseResult(valid, errors)
+    }
+
+    private fun defaultPointsFor(sectionId: Int): Int = when (sectionId) {
+        1 -> 2
+        2 -> 1
+        3 -> 3
+        5 -> 1
+        6 -> 5
+        else -> 1
+    }
+
+    /**
+     * يحلل سطر CSV واحدًا مع احترام الاقتباس "".
+     * مثال: `1,الفقه,"ما هو, الركن؟",الشهادتان,1,2`
+     */
+    private fun parseCsvLine(line: String): List<String> {
+        val result = mutableListOf<String>()
+        val current = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < line.length) {
+            val c = line[i]
+            when {
+                c == '"' && !inQuotes -> inQuotes = true
+                c == '"' && inQuotes && i + 1 < line.length && line[i + 1] == '"' -> {
+                    current.append('"'); i++
+                }
+                c == '"' && inQuotes -> inQuotes = false
+                c == ',' && !inQuotes -> {
+                    result += current.toString(); current.clear()
+                }
+                else -> current.append(c)
+            }
+            i++
+        }
+        result += current.toString()
+        return result
+    }
+}
+```
+
+📄 data/io/JsonQuestionParser.kt
+
+```kotlin
+package com.ramadan.quiz.data.io
+
+import com.ramadan.quiz.domain.model.QuestionImport
+import org.json.JSONArray
+import org.json.JSONObject
+import javax.inject.Inject
+
+/**
+ * محلل JSON — يقبل مصفوفة من الكائنات.
+ * الحقول المقبولة (كلها case-insensitive):
+ *   sectionId | section_id, axis, text, correctAnswer | correct_answer,
+ *   difficulty, points
+ *
+ * مثال:
+ * [
+ *   {"sectionId": 1, "axis": "الفقه", "text": "...", "correctAnswer": "...", "difficulty": 1, "points": 2}
+ * ]
+ */
+class JsonQuestionParser @Inject constructor() : QuestionParser {
+
+    override val supportedExtensions: List<String> = listOf("json")
+
+    override fun parse(content: String): ParseResult {
+        val valid = mutableListOf<ParsedQuestion>()
+        val errors = mutableListOf<ParseError>()
+
+        val root: Any = try {
+            val trimmed = content.trim()
+            if (trimmed.startsWith("[")) JSONArray(trimmed) else JSONObject(trimmed)
+        } catch (e: Exception) {
+            return ParseResult(
+                emptyList(),
+                listOf(ParseError(0, "JSON غير صالح: ${e.message}"))
+            )
+        }
+
+        val array = when (root) {
+            is JSONArray -> root
+            is JSONObject -> JSONArray().put(root)
+            else -> return ParseResult(
+                emptyList(),
+                listOf(ParseError(0, "البنية الجذرية يجب أن تكون مصفوفة أو كائنًا"))
+            )
+        }
+
+        for (i in 0 until array.length()) {
+            val rowNumber = i + 1
+            try {
+                val obj = array.getJSONObject(i)
+                val sectionId = getIntFlexible(obj, "sectionId", "section_id", "section")
+                    ?: throw IllegalArgumentException("sectionId مفقود")
+                if (sectionId !in 1..9) {
+                    throw IllegalArgumentException("sectionId خارج النطاق 1..9: $sectionId")
+                }
+
+                val text = getStringFlexible(obj, "text", "question", "السؤال")
+                    ?: throw IllegalArgumentException("text مفقود")
+                val correctAnswer = getStringFlexible(obj, "correctAnswer", "correct_answer", "answer")
+                    ?: throw IllegalArgumentException("correctAnswer مفقود")
+
+                val difficulty = getIntFlexible(obj, "difficulty") ?: 1
+                val points = getIntFlexible(obj, "points") ?: defaultPointsFor(sectionId)
+                val axisName = getStringFlexible(obj, "axis")
+
+                valid += ParsedQuestion(
+                    rowNumber = rowNumber,
+                    data = QuestionImport(
+                        sectionId = sectionId,
+                        axisName = axisName,
+                        text = text,
+                        correctAnswer = correctAnswer,
+                        difficulty = difficulty.coerceIn(1, 3),
+                        points = points.coerceAtLeast(1)
+                    )
+                )
+            } catch (e: Exception) {
+                errors += ParseError(rowNumber, e.message ?: "خطأ غير معروف")
+            }
+        }
+        return ParseResult(valid, errors)
+    }
+
+    private fun defaultPointsFor(sectionId: Int): Int = when (sectionId) {
+        1 -> 2; 2 -> 1; 3 -> 3; 5 -> 1; 6 -> 5; else -> 1
+    }
+
+    private fun getStringFlexible(obj: JSONObject, vararg keys: String): String? {
+        for (k in keys) {
+            if (obj.has(k) && !obj.isNull(k)) {
+                val v = obj.get(k)
+                if (v is String && v.isNotBlank()) return v.trim()
+            }
+        }
+        return null
+    }
+
+    private fun getIntFlexible(obj: JSONObject, vararg keys: String): Int? {
+        for (k in keys) {
+            if (obj.has(k) && !obj.isNull(k)) {
+                return try { obj.getInt(k) } catch (_: Exception) {
+                    obj.optString(k).toIntOrNull()
+                }
+            }
+        }
+        return null
+    }
+}
+```
+
+---
+
+🗂️ 3. طبقة Data — DAOs و Mappers
+
+📄 data/local/dao/QuestionDao.kt (نسخة شاملة)
+
+```kotlin
+package com.ramadan.quiz.data.local.dao
+
+import androidx.room.Dao
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.Query
+import androidx.room.Update
+import com.ramadan.quiz.data.local.entity.QuestionEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface QuestionDao {
+
+    @Query("SELECT * FROM questions ORDER BY section_id, id")
+    fun observeAll(): Flow<List<QuestionEntity>>
+
+    @Query("SELECT * FROM questions WHERE section_id = :sectionId ORDER BY id")
+    fun observeBySection(sectionId: Int): Flow<List<QuestionEntity>>
+
+    @Query("SELECT * FROM questions WHERE id = :id")
+    fun observeById(id: Int): Flow<QuestionEntity?>
+
+    @Query("SELECT * FROM questions WHERE id = :id")
+    suspend fun getById(id: Int): QuestionEntity?
+
+    @Insert
+    suspend fun insert(entity: QuestionEntity): Long
+
+    @Insert
+    suspend fun insertAll(entities: List<QuestionEntity>): List<Long>
+
+    @Update
+    suspend fun update(entity: QuestionEntity)
+
+    @Delete
+    suspend fun delete(entity: QuestionEntity)
+
+    @Query("DELETE FROM questions WHERE id = :id")
+    suspend fun deleteById(id: Int)
+
+    @Query("SELECT COUNT(*) FROM questions WHERE section_id = :sectionId")
+    suspend fun countBySection(sectionId: Int): Int
+
+    @Query("SELECT COUNT(*) FROM questions")
+    suspend fun countAll(): Int
+}
+```
+
+📄 data/local/dao/AxisDao.kt
+
+```kotlin
+package com.ramadan.quiz.data.local.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import com.ramadan.quiz.data.local.entity.AxisEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface AxisDao {
+
+    @Query("SELECT * FROM axes ORDER BY name")
+    fun observeAll(): Flow<List<AxisEntity>>
+
+    @Query("SELECT * FROM axes WHERE id = :id")
+    suspend fun getById(id: Int): AxisEntity?
+
+    @Query("SELECT * FROM axes WHERE LOWER(name) = LOWER(:name) LIMIT 1")
+    suspend fun findByName(name: String): AxisEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(entity: AxisEntity): Long
+
+    @Update
+    suspend fun update(entity: AxisEntity)
+
+    @Query("DELETE FROM axes WHERE id = :id")
+    suspend fun deleteById(id: Int)
+}
+```
+
+📄 data/mapper/QuestionMapper.kt
+
+```kotlin
+package com.ramadan.quiz.data.mapper
+
+import com.ramadan.quiz.data.local.entity.QuestionEntity
+import com.ramadan.quiz.domain.model.Question
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class QuestionMapper @Inject constructor() {
+
+    fun toDomain(e: QuestionEntity) = Question(
+        id = e.id,
+        sectionId = e.sectionId,
+        axisId = e.axisId,
+        text = e.text,
+        correctAnswer = e.correctAnswer,
+        difficulty = e.difficulty,
+        points = e.points
+    )
+
+    fun toEntity(d: Question) = QuestionEntity(
+        id = d.id,
+        sectionId = d.sectionId,
+        axisId = d.axisId,
+        text = d.text,
+        correctAnswer = d.correctAnswer,
+        difficulty = d.difficulty,
+        points = d.points
+    )
+}
+```
+
+📄 data/mapper/AxisMapper.kt
+
+```kotlin
+package com.ramadan.quiz.data.mapper
+
+import com.ramadan.quiz.data.local.entity.AxisEntity
+import com.ramadan.quiz.domain.model.Axis
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class AxisMapper @Inject constructor() {
+    fun toDomain(e: AxisEntity) = Axis(id = e.id, name = e.name)
+    fun toEntity(d: Axis) = AxisEntity(id = d.id, name = d.name)
+}
+```
+
+---
+
+🗂️ 4. طبقة Data — Repositories
+
+📄 data/repository/QuestionRepositoryImpl.kt
+
+```kotlin
+package com.ramadan.quiz.data.repository
+
+import androidx.room.withTransaction
+import com.ramadan.quiz.data.local.dao.AxisDao
+import com.ramadan.quiz.data.local.dao.QuestionDao
+import com.ramadan.quiz.data.local.db.AppDatabase
+import com.ramadan.quiz.data.local.entity.AxisEntity
+import com.ramadan.quiz.data.local.entity.QuestionEntity
+import com.ramadan.quiz.data.mapper.QuestionMapper
+import com.ramadan.quiz.domain.model.Question
+import com.ramadan.quiz.domain.model.QuestionImport
+import com.ramadan.quiz.domain.repository.QuestionRepository
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class QuestionRepositoryImpl @Inject constructor(
+    private val db: AppDatabase,
+    private val questionDao: QuestionDao,
+    private val axisDao: AxisDao,
+    private val mapper: QuestionMapper
+) : QuestionRepository {
+
+    override fun observeQuestions(): Flow<List<Question>> =
+        questionDao.observeAll().map { list -> list.map(mapper::toDomain) }
+
+    override fun observeQuestionsBySection(sectionId: Int): Flow<List<Question>> =
+        questionDao.observeBySection(sectionId).map { list -> list.map(mapper::toDomain) }
+
+    override fun observeQuestion(id: Int): Flow<Question?> =
+        questionDao.observeById(id).map { it?.let(mapper::toDomain) }
+
+    override suspend fun getQuestion(id: Int): Question? =
+        questionDao.getById(id)?.let(mapper::toDomain)
+
+    override suspend fun addQuestion(question: Question): Long =
+        questionDao.insert(mapper.toEntity(question))
+
+    override suspend fun updateQuestion(question: Question) =
+        questionDao.update(mapper.toEntity(question))
+
+    override suspend fun deleteQuestion(id: Int) =
+        questionDao.deleteById(id)
+
+    override suspend fun countBySection(sectionId: Int): Int =
+        questionDao.countBySection(sectionId)
+
+    // ============================================================
+    // الاستيراد الذري — كل شيء أو لا شيء
+    // ============================================================
+    override suspend fun importQuestions(items: List<QuestionImport>): Int {
+        return db.withTransaction {
+            // كاش للمحاور: اسم مُطبَّع → id
+            val axisCache = mutableMapOf<String, Int>()
+
+            val entities = items.map { item ->
+                val axisId = item.axisName
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { name ->
+                        val key = name.lowercase()
+                        axisCache[key] ?: run {
+                            val existing = axisDao.findByName(name)
+                            val id = existing?.id
+                                ?: axisDao.insert(AxisEntity(name = name)).toInt()
+                            axisCache[key] = id
+                            id
+                        }
+                    }
+
+                QuestionEntity(
+                    sectionId = item.sectionId,
+                    axisId = axisId,
+                    text = item.text,
+                    correctAnswer = item.correctAnswer,
+                    difficulty = item.difficulty,
+                    points = item.points
+                )
+            }
+
+            val ids = questionDao.insertAll(entities)
+            ids.size
+        }
+    }
+}
+```
+
+📄 data/repository/AxisRepositoryImpl.kt
+
+```kotlin
+package com.ramadan.quiz.data.repository
+
+import com.ramadan.quiz.data.local.dao.AxisDao
+import com.ramadan.quiz.data.mapper.AxisMapper
+import com.ramadan.quiz.domain.model.Axis
+import com.ramadan.quiz.domain.repository.AxisRepository
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class AxisRepositoryImpl @Inject constructor(
+    private val dao: AxisDao,
+    private val mapper: AxisMapper
+) : AxisRepository {
+
+    override fun observeAxes(): Flow<List<Axis>> =
+        dao.observeAll().map { list -> list.map(mapper::toDomain) }
+
+    override suspend fun getAxis(id: Int): Axis? =
+        dao.getById(id)?.let(mapper::toDomain)
+
+    override suspend fun findByName(name: String): Axis? =
+        dao.findByName(name)?.let(mapper::toDomain)
+
+    override suspend fun addAxis(axis: Axis): Long =
+        dao.insert(mapper.toEntity(axis))
+
+    override suspend fun updateAxis(axis: Axis) =
+        dao.update(mapper.toEntity(axis))
+
+    override suspend fun deleteAxis(id: Int) =
+        dao.deleteById(id)
+}
+```
+
+---
+
+🗂️ 5. UseCases
+
+📂 domain/usecase/question/ (5 ملفات)
+
+```kotlin
+// GetQuestionsUseCase.kt
+package com.ramadan.quiz.domain.usecase.question
+
+import com.ramadan.quiz.domain.model.Question
+import com.ramadan.quiz.domain.repository.QuestionRepository
+import kotlinx.coroutines.flow.Flow
+import javax.inject.Inject
+
+class GetQuestionsUseCase @Inject constructor(
+    private val repository: QuestionRepository
+) {
+    operator fun invoke(sectionId: Int? = null): Flow<List<Question>> =
+        if (sectionId == null) repository.observeQuestions()
+        else repository.observeQuestionsBySection(sectionId)
+}
+```
+
+```kotlin
+// GetQuestionUseCase.kt
+package com.ramadan.quiz.domain.usecase.question
+
+import com.ramadan.quiz.domain.model.Question
+import com.ramadan.quiz.domain.repository.QuestionRepository
+import kotlinx.coroutines.flow.Flow
+import javax.inject.Inject
+
+class GetQuestionUseCase @Inject constructor(
+    private val repository: QuestionRepository
+) {
+    operator fun invoke(id: Int): Flow<Question?> = repository.observeQuestion(id)
+}
+```
+
+```kotlin
+// AddQuestionUseCase.kt
+package com.ramadan.quiz.domain.usecase.question
+
+import com.ramadan.quiz.domain.model.Question
+import com.ramadan.quiz.domain.repository.QuestionRepository
+import javax.inject.Inject
+
+class AddQuestionUseCase @Inject constructor(
+    private val repository: QuestionRepository
+) {
+    suspend operator fun invoke(question: Question): Result<Long> = runCatching {
+        require(question.text.isNotBlank()) { "نص السؤال مطلوب" }
+        require(question.correctAnswer.isNotBlank()) { "الإجابة الصحيحة مطلوبة" }
+        require(question.sectionId in 1..9) { "فقرة غير صالحة" }
+        require(question.points > 0) { "النقاط يجب أن تكون موجبة" }
+        repository.addQuestion(question)
+    }
+}
+```
+
+```kotlin
+// UpdateQuestionUseCase.kt
+package com.ramadan.quiz.domain.usecase.question
+
+import com.ramadan.quiz.domain.model.Question
+import com.ramadan.quiz.domain.repository.QuestionRepository
+import javax.inject.Inject
+
+class UpdateQuestionUseCase @Inject constructor(
+    private val repository: QuestionRepository
+) {
+    suspend operator fun invoke(question: Question): Result<Unit> = runCatching {
+        require(question.text.isNotBlank()) { "نص السؤال مطلوب" }
+        require(question.correctAnswer.isNotBlank()) { "الإجابة الصحيحة مطلوبة" }
+        repository.updateQuestion(question)
+    }
+}
+```
+
+```kotlin
+// DeleteQuestionUseCase.kt
+package com.ramadan.quiz.domain.usecase.question
+
+import com.ramadan.quiz.domain.repository.QuestionRepository
+import javax.inject.Inject
+
+class DeleteQuestionUseCase @Inject constructor(
+    private val repository: QuestionRepository
+) {
+    suspend operator fun invoke(id: Int): Result<Unit> = runCatching {
+        repository.deleteQuestion(id)
+    }
+}
+```
+
+📂 domain/usecase/question/ — الاستيراد
+
+```kotlin
+// ImportQuestionsUseCase.kt
+package com.ramadan.quiz.domain.usecase.question
+
+import com.ramadan.quiz.domain.model.QuestionImport
+import com.ramadan.quiz.domain.repository.QuestionRepository
+import javax.inject.Inject
+
+class ImportQuestionsUseCase @Inject constructor(
+    private val repository: QuestionRepository
+) {
+    suspend operator fun invoke(items: List<QuestionImport>): Result<Int> = runCatching {
+        require(items.isNotEmpty()) { "لا يوجد أسئلة للاستيراد" }
+        repository.importQuestions(items)
+    }
+}
+```
+
+📂 domain/usecase/axis/ (2 ملفات)
+
+```kotlin
+// GetAxesUseCase.kt
+package com.ramadan.quiz.domain.usecase.axis
+
+import com.ramadan.quiz.domain.model.Axis
+import com.ramadan.quiz.domain.repository.AxisRepository
+import kotlinx.coroutines.flow.Flow
+import javax.inject.Inject
+
+class GetAxesUseCase @Inject constructor(
+    private val repository: AxisRepository
+) {
+    operator fun invoke(): Flow<List<Axis>> = repository.observeAxes()
+}
+```
+
+```kotlin
+// AddAxisUseCase.kt
+package com.ramadan.quiz.domain.usecase.axis
+
+import com.ramadan.quiz.domain.model.Axis
+import com.ramadan.quiz.domain.repository.AxisRepository
+import javax.inject.Inject
+
+class AddAxisUseCase @Inject constructor(
+    private val repository: AxisRepository
+) {
+    suspend operator fun invoke(name: String): Result<Long> = runCatching {
+        val trimmed = name.trim()
+        require(trimmed.isNotBlank()) { "اسم المحور مطلوب" }
+        val existing = repository.findByName(trimmed)
+        existing?.id?.toLong() ?: repository.addAxis(Axis(name = trimmed))
+    }
+}
+```
+
+---
+
+🗂️ 6. DI — تحديث RepositoryModule
+
+```kotlin
+package com.ramadan.quiz.di
+
+import com.ramadan.quiz.data.io.CsvQuestionParser
+import com.ramadan.quiz.data.io.JsonQuestionParser
+import com.ramadan.quiz.data.io.QuestionParser
+import com.ramadan.quiz.data.repository.*
+import com.ramadan.quiz.domain.repository.*
+import dagger.Binds
+import dagger.Module
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import dagger.multibindings.IntoSet
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class RepositoryModule {
+
+    @Binds @Singleton
+    abstract fun bindTeamRepository(impl: TeamRepositoryImpl): TeamRepository
+
+    @Binds @Singleton
+    abstract fun bindContestantRepository(impl: ContestantRepositoryImpl): ContestantRepository
+
+    @Binds @Singleton
+    abstract fun bindQuestionRepository(impl: QuestionRepositoryImpl): QuestionRepository
+
+    @Binds @Singleton
+    abstract fun bindAxisRepository(impl: AxisRepositoryImpl): AxisRepository
+
+    @Binds @IntoSet
+    abstract fun bindCsvParser(impl: CsvQuestionParser): QuestionParser
+
+    @Binds @IntoSet
+    abstract fun bindJsonParser(impl: JsonQuestionParser): QuestionParser
+}
+```
+
+💡 الآن يمكنك حقن Set<QuestionParser> في ViewModel لاختيار المحلل المناسب حسب امتداد الملف.
+
+---
+
+🗂️ 7. Presentation — شاشة قائمة الأسئلة
+
+📄 presentation/screens/questions/QuestionsListViewModel.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.questions
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.ramadan.quiz.domain.model.Axis
+import com.ramadan.quiz.domain.model.Question
+import com.ramadan.quiz.domain.model.Section
+import com.ramadan.quiz.domain.usecase.axis.GetAxesUseCase
+import com.ramadan.quiz.domain.usecase.question.DeleteQuestionUseCase
+import com.ramadan.quiz.domain.usecase.question.GetQuestionsUseCase
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+data class QuestionsListState(
+    val questions: List<Question> = emptyList(),
+    val sections: List<Section> = defaultSections(),
+    val axes: List<Axis> = emptyList(),
+    val selectedSectionId: Int? = null,
+    val selectedAxisId: Int? = null,
+    val searchQuery: String = "",
+    val isLoading: Boolean = true
+) {
+    val filteredQuestions: List<Question>
+        get() = questions.filter { q ->
+            (selectedSectionId == null || q.sectionId == selectedSectionId) &&
+            (selectedAxisId == null || q.axisId == selectedAxisId) &&
+            (searchQuery.isBlank() || q.text.contains(searchQuery, ignoreCase = true) ||
+                q.correctAnswer.contains(searchQuery, ignoreCase = true))
+        }
+}
+
+sealed interface QuestionsListEvent {
+    data class Error(val message: String) : QuestionsListEvent
+    data object Deleted : QuestionsListEvent
+}
+
+@HiltViewModel
+class QuestionsListViewModel @Inject constructor(
+    getQuestions: GetQuestionsUseCase,
+    getAxes: GetAxesUseCase,
+    private val deleteQuestion: DeleteQuestionUseCase
+) : ViewModel() {
+
+    private val filterState = MutableStateFlow(FilterState())
+
+    data class FilterState(
+        val sectionId: Int? = null,
+        val axisId: Int? = null,
+        val query: String = ""
+    )
+
+    private val _events = Channel<QuestionsListEvent>()
+    val events = _events.receiveAsFlow()
+
+    val uiState: StateFlow<QuestionsListState> = combine(
+        getQuestions(),
+        getAxes(),
+        filterState
+    ) { questions, axes, filter ->
+        QuestionsListState(
+            questions = questions,
+            axes = axes,
+            selectedSectionId = filter.sectionId,
+            selectedAxisId = filter.axisId,
+            searchQuery = filter.query,
+            isLoading = false
+        )
+    }.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5_000), QuestionsListState()
+    )
+
+    fun setSection(id: Int?) = filterState.update {
+        it.copy(sectionId = id, axisId = null) // إعادة تعيين المحور عند تغيير الفقرة
+    }
+    fun setAxis(id: Int?) = filterState.update { it.copy(axisId = id) }
+    fun setQuery(q: String) = filterState.update { it.copy(query = q) }
+
+    fun delete(id: Int) {
+        viewModelScope.launch {
+            deleteQuestion(id)
+                .onSuccess { _events.send(QuestionsListEvent.Deleted) }
+                .onFailure { _events.send(QuestionsListEvent.Error(it.message ?: "فشل الحذف")) }
+        }
+    }
+
+    private companion object {
+        fun defaultSections() = listOf(
+            Section(1, "1. جماعية", com.ramadan.quiz.domain.model.SectionType.COLLECTIVE),
+            Section(2, "2. فردية", com.ramadan.quiz.domain.model.SectionType.INDIVIDUAL),
+            Section(3, "3. تخمين", com.ramadan.quiz.domain.model.SectionType.GUESS),
+            Section(4, "4. فقرة 4", com.ramadan.quiz.domain.model.SectionType.SECTION_4),
+            Section(5, "5. صح/خطأ", com.ramadan.quiz.domain.model.SectionType.TRUE_FALSE),
+            Section(6, "6. ترتيب", com.ramadan.quiz.domain.model.SectionType.ORDER),
+            Section(7, "7. فقرة 7", com.ramadan.quiz.domain.model.SectionType.SECTION_7),
+            Section(8, "8. فقرة 8", com.ramadan.quiz.domain.model.SectionType.SECTION_8),
+            Section(9, "9. فقرة 9", com.ramadan.quiz.domain.model.SectionType.SECTION_9)
+        )
+    }
+}
+```
+
+📄 presentation/screens/questions/QuestionsListScreen.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.questions
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ramadan.quiz.domain.model.Question
+import com.ramadan.quiz.presentation.common.components.AppTopBar
+import com.ramadan.quiz.presentation.common.components.ConfirmDialog
+
+@Composable
+fun QuestionsListScreen(
+    viewModel: QuestionsListViewModel = hiltViewModel(),
+    onBackClick: () -> Unit,
+    onAddClick: () -> Unit,
+    onEditClick: (Int) -> Unit,
+    onImportClick: () -> Unit
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    var pendingDelete by remember { mutableStateOf<Question?>(null) }
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collect {
+            when (it) {
+                is QuestionsListEvent.Error -> snackbar.showSnackbar(it.message)
+                is QuestionsListEvent.Deleted -> snackbar.showSnackbar("تم الحذف")
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            AppTopBar(
+                title = "بنك الأسئلة (${state.filteredQuestions.size})",
+                onBackClick = onBackClick,
+                actions = {
+                    IconButton(onClick = onImportClick) {
+                        Icon(Icons.Default.Upload, contentDescription = "استيراد")
+                    }
+                }
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = onAddClick,
+                icon = { Icon(Icons.Default.Add, null) },
+                text = { Text("سؤال جديد") }
+            )
+        }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            // === شريط البحث ===
+            OutlinedTextField(
+                value = state.searchQuery,
+                onValueChange = viewModel::setQuery,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                placeholder = { Text("بحث في الأسئلة أو الإجابات...") },
+                leadingIcon = { Icon(Icons.Default.Search, null) },
+                singleLine = true
+            )
+
+            // === فلتر الفقرات ===
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = state.selectedSectionId == null,
+                    onClick = { viewModel.setSection(null) },
+                    label = { Text("الكل") }
+                )
+                state.sections.forEach { sec ->
+                    FilterChip(
+                        selected = state.selectedSectionId == sec.id,
+                        onClick = { viewModel.setSection(sec.id) },
+                        label = { Text(sec.name) }
+                    )
+                }
+            }
+
+            // === فلتر المحاور (يظهر فقط للفقرة 1) ===
+            if (state.selectedSectionId == 1 && state.axes.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AssistChip(
+                        onClick = { viewModel.setAxis(null) },
+                        label = { Text("كل المحاور") }
+                    )
+                    state.axes.forEach { ax ->
+                        FilterChip(
+                            selected = state.selectedAxisId == ax.id,
+                            onClick = { viewModel.setAxis(ax.id) },
+                            label = { Text(ax.name) }
+                        )
+                    }
+                }
+            }
+
+            Divider(Modifier.padding(vertical = 8.dp))
+
+            // === القائمة ===
+            when {
+                state.isLoading -> Box(Modifier.fillMaxSize(), Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+                state.filteredQuestions.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) {
+                    Text(
+                        "لا توجد أسئلة مطابقة",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                else -> LazyColumn(
+                    contentPadding = PaddingValues(bottom = 100.dp)
+                ) {
+                    items(state.filteredQuestions, key = { it.id }) { q ->
+                        QuestionRow(
+                            question = q,
+                            sectionName = state.sections.firstOrNull { it.id == q.sectionId }?.name ?: "",
+                            axisName = state.axes.firstOrNull { it.id == q.axisId }?.name,
+                            onClick = { onEditClick(q.id) },
+                            onDelete = { pendingDelete = q }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    pendingDelete?.let { q ->
+        ConfirmDialog(
+            title = "حذف سؤال",
+            message = "هل تريد حذف هذا السؤال؟ لا يمكن التراجع.",
+            isDestructive = true,
+            onConfirm = { viewModel.delete(q.id); pendingDelete = null },
+            onDismiss = { pendingDelete = null }
+        )
+    }
+}
+
+@Composable
+private fun QuestionRow(
+    question: Question,
+    sectionName: String,
+    axisName: String?,
+    onClick: () -> Unit,
+    onDelete: () -> Unit
+) {
+    ListItem(
+        headlineContent = { Text(question.text, maxLines = 2) },
+        supportingContent = {
+            Column {
+                Text("${sectionName}${axisName?.let { " • $it" } ?: ""}",
+                    style = MaterialTheme.typography.bodySmall)
+                Text("${question.points} نقطة • صعوبة ${difficultyLabel(question.difficulty)}",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        trailingContent = {
+            Row {
+                IconButton(onClick = onClick) {
+                    Icon(Icons.Default.Edit, contentDescription = "تعديل")
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Default.Delete, "حذف",
+                        tint = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+private fun difficultyLabel(d: Int) = when (d) {
+    1 -> "سهل"; 2 -> "متوسط"; 3 -> "صعب"; else -> "—"
+}
+```
+
+---
+
+🗂️ 8. Presentation — إضافة/تعديل سؤال
+
+📄 presentation/screens/questions/AddEditQuestionViewModel.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.questions
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.ramadan.quiz.domain.model.Axis
+import com.ramadan.quiz.domain.model.Question
+import com.ramadan.quiz.domain.usecase.axis.AddAxisUseCase
+import com.ramadan.quiz.domain.usecase.axis.GetAxesUseCase
+import com.ramadan.quiz.domain.usecase.question.AddQuestionUseCase
+import com.ramadan.quiz.domain.usecase.question.GetQuestionUseCase
+import com.ramadan.quiz.domain.usecase.question.UpdateQuestionUseCase
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+data class QuestionFormState(
+    val sectionId: Int = 1,
+    val axisId: Int? = null,
+    val axisName: String = "",          // لإدخال محور جديد
+    val text: String = "",
+    val correctAnswer: String = "",
+    val difficulty: Int = 1,
+    val points: Int = 2,
+    val axes: List<Axis> = emptyList(),
+    val isEditMode: Boolean = false,
+    val isLoading: Boolean = false,
+    val textError: String? = null,
+    val answerError: String? = null
+)
+
+sealed interface QuestionFormEvent {
+    data object Saved : QuestionFormEvent
+    data class Error(val message: String) : QuestionFormEvent
+}
+
+@HiltViewModel
+class AddEditQuestionViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
+    getQuestion: GetQuestionUseCase,
+    getAxes: GetAxesUseCase,
+    private val addQuestion: AddQuestionUseCase,
+    private val updateQuestion: UpdateQuestionUseCase,
+    private val addAxis: AddAxisUseCase
+) : ViewModel() {
+
+    private val questionIdArg: Int? = savedStateHandle.get<Int>("questionId")?.takeIf { it != -1 }
+    private val isEditMode = questionIdArg != null
+
+    private val _state = MutableStateFlow(QuestionFormState(isEditMode = isEditMode))
+    val state = _state.asStateFlow()
+
+    private val _events = Channel<QuestionFormEvent>()
+    val events = _events.receiveAsFlow()
+
+    init {
+        // تحميل المحاور
+        viewModelScope.launch {
+            getAxes().collect { axes ->
+                _state.update { it.copy(axes = axes) }
+            }
+        }
+        // تحميل السؤال إن كان تعديلًا
+        if (isEditMode) {
+            _state.update { it.copy(isLoading = true) }
+            viewModelScope.launch {
+                getQuestion(questionIdArg!!).first()?.let { q ->
+                    _state.update {
+                        it.copy(
+                            sectionId = q.sectionId,
+                            axisId = q.axisId,
+                            text = q.text,
+                            correctAnswer = q.correctAnswer,
+                            difficulty = q.difficulty,
+                            points = q.points,
+                            isLoading = false
+                        )
+                    }
+                } ?: run {
+                    _state.update { it.copy(isLoading = false) }
+                    _events.send(QuestionFormEvent.Error("السؤال غير موجود"))
+                }
+            }
+        }
+    }
+
+    fun onSectionChange(id: Int) {
+        _state.update {
+            it.copy(
+                sectionId = id,
+                axisId = if (id == 1) it.axisId else null,
+                axisName = if (id == 1) it.axisName else "",
+                points = defaultPoints(id)
+            )
+        }
+    }
+    fun onAxisChange(id: Int?) = _state.update { it.copy(axisId = id) }
+    fun onAxisNameChange(v: String) = _state.update { it.copy(axisName = v, axisId = null) }
+    fun onTextChange(v: String) = _state.update { it.copy(text = v, textError = null) }
+    fun onAnswerChange(v: String) = _state.update { it.copy(correctAnswer = v, answerError = null) }
+    fun onDifficultyChange(d: Int) = _state.update { it.copy(difficulty = d) }
+    fun onPointsChange(p: Int) = _state.update { it.copy(points = p.coerceAtLeast(1)) }
+
+    fun save() {
+        val s = _state.value
+        var hasError = false
+        if (s.text.isBlank()) {
+            _state.update { it.copy(textError = "نص السؤال مطلوب") }; hasError = true
+        }
+        if (s.correctAnswer.isBlank()) {
+            _state.update { it.copy(answerError = "الإجابة الصحيحة مطلوبة") }; hasError = true
+        }
+        if (hasError) return
+
+        _state.update { it.copy(isLoading = true) }
+
+        viewModelScope.launch {
+            try {
+                // 1. حل المحور (إن وُجد اسم جديد)
+                val finalAxisId: Int? = when {
+                    s.sectionId != 1 -> null
+                    s.axisId != null -> s.axisId
+                    s.axisName.isNotBlank() -> {
+                        addAxis(s.axisName).getOrNull()?.toInt()
+                    }
+                    else -> null
+                }
+
+                // 2. البناء والحفظ
+                if (isEditMode) {
+                    val existing = _state.value
+                    updateQuestion(
+                        Question(
+                            id = questionIdArg!!,
+                            sectionId = s.sectionId,
+                            axisId = finalAxisId,
+                            text = s.text.trim(),
+                            correctAnswer = s.correctAnswer.trim(),
+                            difficulty = s.difficulty,
+                            points = s.points
+                        )
+                    ).onSuccess { _events.send(QuestionFormEvent.Saved) }
+                        .onFailure {
+                            _state.update { st -> st.copy(isLoading = false) }
+                            _events.send(QuestionFormEvent.Error(it.message ?: "فشل الحفظ"))
+                        }
+                } else {
+                    addQuestion(
+                        Question(
+                            sectionId = s.sectionId,
+                            axisId = finalAxisId,
+                            text = s.text.trim(),
+                            correctAnswer = s.correctAnswer.trim(),
+                            difficulty = s.difficulty,
+                            points = s.points
+                        )
+                    ).onSuccess { _events.send(QuestionFormEvent.Saved) }
+                        .onFailure {
+                            _state.update { st -> st.copy(isLoading = false) }
+                            _events.send(QuestionFormEvent.Error(it.message ?: "فشل الحفظ"))
+                        }
+                }
+            } catch (e: Exception) {
+                _state.update { it.copy(isLoading = false) }
+                _events.send(QuestionFormEvent.Error(e.message ?: "خطأ"))
+            }
+        }
+    }
+
+    private fun defaultPoints(sectionId: Int) = when (sectionId) {
+        1 -> 2; 2 -> 1; 3 -> 3; 5 -> 1; 6 -> 5; else -> 1
+    }
+}
+```
+
+📄 presentation/screens/questions/AddEditQuestionScreen.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.questions
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ramadan.quiz.presentation.common.components.AppTopBar
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddEditQuestionScreen(
+    onBackClick: () -> Unit,
+    onSaved: () -> Unit,
+    viewModel: AddEditQuestionViewModel = hiltViewModel()
+) {
+    val s by viewModel.state.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collect {
+            when (it) {
+                is QuestionFormEvent.Saved -> onSaved()
+                is QuestionFormEvent.Error -> snackbar.showSnackbar(it.message)
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            AppTopBar(
+                title = if (s.isEditMode) "تعديل سؤال" else "سؤال جديد",
+                onBackClick = onBackClick
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbar) }
+    ) { padding ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp)
+        ) {
+            // === الفقرة ===
+            Text("الفقرة", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                (1..9).forEach { id ->
+                    FilterChip(
+                        selected = s.sectionId == id,
+                        onClick = { viewModel.onSectionChange(id) },
+                        label = { Text("$id") }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            // === المحور (فقط للفقرة 1) ===
+            if (s.sectionId == 1) {
+                Text("المحور", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+
+                // اقتراحات جاهزة
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    s.axes.forEach { ax ->
+                        FilterChip(
+                            selected = s.axisId == ax.id,
+                            onClick = { viewModel.onAxisChange(ax.id) },
+                            label = { Text(ax.name) }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = s.axisName,
+                    onValueChange = viewModel::onAxisNameChange,
+                    label = { Text("أو اكتب محورًا جديدًا") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                Spacer(Modifier.height(16.dp))
+            }
+
+            // === السؤال ===
+            OutlinedTextField(
+                value = s.text,
+                onValueChange = viewModel::onTextChange,
+                label = { Text("نص السؤال *") },
+                isError = s.textError != null,
+                supportingText = s.textError?.let { { Text(it) } },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp)
+            )
+            Spacer(Modifier.height(12.dp))
+
+            // === الإجابة ===
+            OutlinedTextField(
+                value = s.correctAnswer,
+                onValueChange = viewModel::onAnswerChange,
+                label = { Text("الإجابة الصحيحة *") },
+                isError = s.answerError != null,
+                supportingText = s.answerError?.let { { Text(it) } },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(16.dp))
+
+            // === الصعوبة ===
+            Text("الصعوبة", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(1 to "سهل", 2 to "متوسط", 3 to "صعب").forEach { (v, label) ->
+                    FilterChip(
+                        selected = s.difficulty == v,
+                        onClick = { viewModel.onDifficultyChange(v) },
+                        label = { Text(label) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+
+            // === النقاط ===
+            OutlinedTextField(
+                value = s.points.toString(),
+                onValueChange = { viewModel.onPointsChange(it.toIntOrNull() ?: 1) },
+                label = { Text("النقاط") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(24.dp))
+
+            Button(
+                onClick = viewModel::save,
+                enabled = !s.isLoading,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (s.isLoading) CircularProgressIndicator(
+                    Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary
+                ) else Text(if (s.isEditMode) "حفظ التغييرات" else "إضافة")
+            }
+        }
+    }
+}
+```
+
+---
+
+🗂️ 9. Presentation — شاشة الاستيراد
+
+📄 presentation/screens/questions/ImportQuestionsViewModel.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.questions
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.ramadan.quiz.data.io.ParseError
+import com.ramadan.quiz.data.io.ParsedQuestion
+import com.ramadan.quiz.data.io.QuestionParser
+import com.ramadan.quiz.domain.usecase.question.ImportQuestionsUseCase
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+sealed interface ImportState {
+    data object Idle : ImportState
+    data class Preview(
+        val fileName: String,
+        val valid: List<ParsedQuestion>,
+        val errors: List<ParseError>
+    ) : ImportState {
+        val canImport: Boolean get() = valid.isNotEmpty()
+    }
+    data object Importing : ImportState
+    data class Done(val count: Int) : ImportState
+    data class Failed(val message: String) : ImportState
+}
+
+sealed interface ImportEvent {
+    data class Message(val text: String) : ImportEvent
+}
+
+@HiltViewModel
+class ImportQuestionsViewModel @Inject constructor(
+    parsers: Set<@JvmSuppressWildcards QuestionParser>,
+    private val importQuestions: ImportQuestionsUseCase
+) : ViewModel() {
+
+    private val parserByExt: Map<String, QuestionParser> =
+        parsers.flatMap { p -> p.supportedExtensions.map { it.lowercase() to p } }.toMap()
+
+    private val _state = MutableStateFlow<ImportState>(ImportState.Idle)
+    val state = _state.asStateFlow()
+
+    private val _events = Channel<ImportEvent>()
+    val events = _events.receiveAsFlow()
+
+    fun parseFile(fileName: String, content: String) {
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        val parser = parserByExt[ext]
+        if (parser == null) {
+            _state.value = ImportState.Failed("صيغة غير مدعومة: .$ext (المدعوم: ${parserByExt.keys.joinToString()})")
+            return
+        }
+        val result = parser.parse(content)
+        _state.value = ImportState.Preview(
+            fileName = fileName,
+            valid = result.valid,
+            errors = result.errors
+        )
+    }
+
+    fun confirmImport() {
+        val preview = _state.value as? ImportState.Preview ?: return
+        if (!preview.canImport) return
+
+        _state.value = ImportState.Importing
+        viewModelScope.launch {
+            importQuestions(preview.valid.map { it.data })
+                .onSuccess { count ->
+                    _state.value = ImportState.Done(count)
+                    _events.send(ImportEvent.Message("تم استيراد $count سؤالًا بنجاح"))
+                }
+                .onFailure {
+                    _state.value = ImportState.Failed(it.message ?: "فشل الاستيراد")
+                }
+        }
+    }
+
+    fun reset() { _state.value = ImportState.Idle }
+}
+```
+
+📄 presentation/screens/questions/ImportQuestionsScreen.kt
+
+```kotlin
+package com.ramadan.quiz.presentation.screens.questions
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ramadan.quiz.presentation.common.components.AppTopBar
+
+@Composable
+fun ImportQuestionsScreen(
+    onBackClick: () -> Unit,
+    onDone: () -> Unit,
+    viewModel: ImportQuestionsViewModel = hiltViewModel()
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val snackbar = remember { SnackbarHostState() }
+
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        uri ?: return@rememberLauncherForActivityResult
+        try {
+            val content = context.contentResolver.openInputStream(uri)
+                ?.use { it.bufferedReader().readText() } ?: return@rememberLauncherForActivityResult
+            val name = getDisplayName(context, uri) ?: "unknown"
+            viewModel.parseFile(name, content)
+        } catch (e: Exception) {
+            snackbar.showSnackbarSuspending(e.message ?: "فشل قراءة الملف")
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collect {
+            when (it) {
+                is ImportEvent.Message -> snackbar.showSnackbar(it.text)
+            }
+        }
+    }
+
+    // أكمل الملاحظة
+    LaunchedEffect(state) {
+        if (state is ImportState.Done) {
+            kotlinx.coroutines.delay(1200)
+            onDone()
+        }
+    }
+
+    Scaffold(
+        topBar = { AppTopBar(title = "استيراد أسئلة", onBackClick = onBackClick) },
+        snackbarHost = { SnackbarHost(snackbar) }
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).padding(16.dp)
+        ) {
+            when (val s = state) {
+                is ImportState.Idle -> IdleView(
+                    onPickFile = {
+                        picker.launch(
+                            arrayOf(
+                                "text/csv",
+                                "text/comma-separated-values",
+                                "application/json",
+                                "text/plain",
+                                "application/octet-stream"
+                            )
+                        )
+                    }
+                )
+                is ImportState.Preview -> PreviewView(
+                    fileName = s.fileName,
+                    valid = s.valid,
+                    errors = s.errors,
+                    onConfirm = viewModel::confirmImport,
+                    onCancel = { viewModel.reset() }
+                )
+                is ImportState.Importing -> LoadingView("جارٍ الاستيراد...")
+                is ImportState.Done -> SuccessView(s.count)
+                is ImportState.Failed -> FailedView(s.message) { viewModel.reset() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IdleView(onPickFile: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(Icons.Default.Upload, null, Modifier.size(64.dp),
+            tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(16.dp))
+        Text("اختر ملف CSV أو JSON", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "الأعمدة المطلوبة: section_id, text, correct_answer\nاختياري: axis, difficulty, points",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(24.dp))
+        Button(onClick = onPickFile) { Text("اختيار ملف") }
+    }
+}
+
+@Composable
+private fun PreviewView(
+    fileName: String,
+    valid: List<com.ramadan.quiz.data.io.ParsedQuestion>,
+    errors: List<com.ramadan.quiz.data.io.ParseError>,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit
+) {
+    Column(Modifier.fillMaxSize()) {
+        Text(fileName, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            StatCard("صحيحة", valid.size, MaterialTheme.colorScheme.primary)
+            StatCard("أخطاء", errors.size,
+                if (errors.isEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+        }
+        Spacer(Modifier.height(12.dp))
+        Divider()
+
+        LazyColumn(Modifier.weight(1f)) {
+            if (errors.isNotEmpty()) {
+                item { SectionHeader("أخطاء") }
+                items(errors) { e ->
+                    ListItem(
+                        leadingContent = {
+                            Icon(Icons.Default.Error, null,
+                                tint = MaterialTheme.colorScheme.error)
+                        },
+                        headlineContent = { Text("سطر ${e.rowNumber}") },
+                        supportingContent = { Text(e.message) }
+                    )
+                }
+            }
+            if (valid.isNotEmpty()) {
+                item { SectionHeader("معاينة الأسئلة") }
+                items(valid.take(20)) { p ->
+                    ListItem(
+                        leadingContent = { Icon(Icons.Default.CheckCircle, null,
+                            tint = MaterialTheme.colorScheme.primary) },
+                        headlineContent = { Text(p.data.text, maxLines = 2) },
+                        supportingContent = {
+                            Text("فقرة ${p.data.sectionId} • ${p.data.points} نقطة")
+                        }
+                    )
+                }
+                if (valid.size > 20) item {
+                    Text("و ${valid.size - 20} سؤالًا آخر...",
+                        Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        Divider()
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = onCancel, Modifier.weight(1f)) { Text("إلغاء") }
+            Button(
+                onClick = onConfirm,
+                enabled = valid.isNotEmpty(),
+                modifier = Modifier.weight(1f)
+            ) { Text("استيراد ${valid.size}") }
+        }
+    }
+}
+
+@Composable
+private fun StatCard(label: String, value: Int, color: androidx.compose.ui.graphics.Color) {
+    Card { Column(Modifier.padding(12.dp)) {
+        Text(label, style = MaterialTheme.typography.bodySmall)
+        Text("$value", style = MaterialTheme.typography.headlineMedium, color = color)
+    }}
+}
+
+@Composable
+private fun SectionHeader(text: String) {
+    Text(text,
+        Modifier.padding(16.dp),
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary)
+}
+
+@Composable private fun LoadingView(msg: String) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        CircularProgressIndicator(); Spacer(Modifier.height(16.dp)); Text(msg)
+    }
+}
+
+@Composable private fun SuccessView(count: Int) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(Icons.Default.CheckCircle, null, Modifier.size(72.dp),
+            tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(16.dp))
+        Text("تم استيراد $count سؤالًا", style = MaterialTheme.typography.headlineSmall)
+    }
+}
+
+@Composable private fun FailedView(message: String, onRetry: () -> Unit) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(Icons.Default.Error, null, Modifier.size(64.dp),
+            tint = MaterialTheme.colorScheme.error)
+        Spacer(Modifier.height(16.dp))
+        Text(message, style = MaterialTheme.typography.bodyLarge)
+        Spacer(Modifier.height(16.dp))
+        Button(onClick = onRetry) { Text("حاول مرة أخرى") }
+    }
+}
+
+private fun getDisplayName(context: Context, uri: Uri): String? {
+    var name: String? = null
+    context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+        if (c.moveToFirst()) {
+            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0) name = c.getString(idx)
+        }
+    }
+    return name
+}
+
+// helper لاستخدام suspend داخل اللانشر
+private suspend fun SnackbarHostState.showSnackbarSuspending(msg: String) {
+    showSnackbar(msg)
+}
+```
+
+---
+
+🗂️ 10. تحديث NavGraph.kt
+
+أضف داخل NavHost:
+
+```kotlin
+// === Questions ===
+composable(Screen.Questions.route) {
+    QuestionsListScreen(
+        onBackClick = { navController.popBackStack() },
+        onAddClick = { navController.navigate(Screen.AddEditQuestion.create()) },
+        onEditClick = { id -> navController.navigate(Screen.AddEditQuestion.create(id)) },
+        onImportClick = { navController.navigate(Screen.ImportQuestions.route) }
+    )
+}
+
+composable(
+    route = Screen.AddEditQuestion.route,
+    arguments = listOf(
+        navArgument("questionId") { type = NavType.IntType; defaultValue = -1 }
+    )
+) {
+    AddEditQuestionScreen(
+        onBackClick = { navController.popBackStack() },
+        onSaved = { navController.popBackStack() }
+    )
+}
+
+composable(Screen.ImportQuestions.route) {
+    ImportQuestionsScreen(
+        onBackClick = { navController.popBackStack() },
+        onDone = { navController.popBackStack() }
+    )
+}
+```
+
+---
+
+🧪 ملفات اختبار جاهزة
+
+📄 sample_questions.csv
+
+```csv
+section_id,axis,text,correct_answer,difficulty,points
+1,الفقه,ما هو الركن الأول من أركان الإسلام؟,الشهادتان,1,2
+1,العقيدة,كم عدد أركان الإيمان؟,ستة,1,2
+1,السيرة,في أي عام هجري وُلد النبي ﷺ؟,عام الفيل,2,2
+2,,من هو أول خليفة في الإسلام؟,أبو بكر الصديق,1,1
+5,,الشمس تشرق من الغرب,خطأ,1,1
+5,,القرآن الكريم يحتوي على 114 سورة,صح,1,1
+6,,رتّب الخلفاء الراشدين حسب الترتيب الزمني,أبو بكر ثم عمر ثم عثمان ثم علي,2,5
+```
+
+📄 sample_questions.json
+
+```json
+[
+  {"sectionId": 1, "axis": "الفقه", "text": "سؤال عن الصلاة؟", "correctAnswer": "خمس صلوات", "difficulty": 1, "points": 2},
+  {"sectionId": 5, "text": "الصيام في رمضان واجب", "correctAnswer": "صح", "difficulty": 1, "points": 1},
+  {"sectionId": 3, "text": "خمّن: عاصمة السعودية", "correctAnswer": "الرياض", "difficulty": 1, "points": 3}
+]
+```
+
+---
+
+✅ خطوات التحقق
+
+1. Build → Make Project — يجب أن ينجح.
+2. Run ▶️ التطبيق.
+3. السيناريو:
+   · Home → بنك الأسئلة → تظهر الشاشة فارغة.
+   · اضغط سؤال جديد → أضف سؤالًا يدويًا في الفقرة 5 (بدون محور) → احفظ.
+   · أضف سؤالًا آخر في الفقرة 1 → ستظهر اقتراحات المحاور (إن أضفت سابقًا) أو اكتب "الفقه" → احفظ.
+   · جرّب الفلترة: اضغط على فقرة معينة → تُفلتر.
+   · جرّب البحث: اكتب جزءًا من نص السؤال.
+   · اضغط أيقونة الاستيراد → اختر sample_questions.csv → تظهر شاشة المعاينة مع عدد الصحيحة والأخطاء → اضغط "استيراد".
+   · تحقق من ظهور الأسئلة في القائمة.
+   · جرّب استيراد ملف JSON أيضًا.
+   · جرّب ملفًا به أخطاء (مثل section_id = 15) → يظهر في قائمة الأخطاء.
+4. اختبار الذرية: أرسل ملفًا يحتوي على سؤالين، أحدهما سيسبب فشل الحفظ — إن تعقّد الأمر، راجع أن importQuestions داخل withTransaction؛ لا حاجة لاختبار يدوي هنا (الاختبارات الآلية في المرحلة 2 تكفي).
+
+---
+
+📊 ما تم إنجازه
+
+العنصر الحالة
+✅ QuestionRepository + AxisRepository جاهز
+✅ CsvQuestionParser (RFC 4180) جاهز
+✅ JsonQuestionParser (org.json) جاهز
+✅ استيراد ذري داخل معاملة جاهز
+✅ 7 UseCases جاهز
+✅ 2 ViewModels (StateFlow + Channels) جاهز
+✅ 2 شاشات كاملة (قائمة، إضافة/تعديل) جاهز
+✅ شاشة استيراد مع معاينة تفصيلية جاهز
+✅ بحث فوري + فلترة بالفقرة والمحور جاهز
+✅ إنشاء محاور تلقائيًا أثناء الاستيراد جاهز
+✅ عينات CSV و JSON جاهز
+
+---
+
+🎯 المرحلة القادمة (5)
+
+شاشة بدء اليوم + Wizard الجلسة + الفقرات 1-2:
+
+· شاشة عرض الأيام الثلاثين مع حالة كل يوم.
+· منطق "بدء اليوم" (اختيار الفقرات، تعيين الأسئلة).
+· Wizard التنقل بين الفقرات.
+· الفقرة 1 (جماعية) كاملة: اختيار محور → سؤال → تسجيل إجابة → حساب النقاط.
+· الفقرة 2 (فردية) كاملة: اختيار متسابق (بدون تكرار) → سؤال → إجابة.
+· زر تراجع في كل خطوة.
+· شاشة ملخص اليوم.
+
+نفّذ المرحلة 4 الآن، وأخبرني:
+
+· ✅ "كل شيء يعمل، أضفت أسئلة واستوردت CSV و JSON" → نبدأ المرحلة 5
+· ⚠️ "حدث خطأ في كذا" → أرسل التفاصيل وسأحله
