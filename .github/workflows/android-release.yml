@@ -96,7 +96,7 @@ jobs:
           echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Run Unit & Robolectric Tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --offline --no-daemon
 
       - name: Build Signed Release APK & AAB
         if: steps.signing.outputs.has_release_secrets == 'true'
