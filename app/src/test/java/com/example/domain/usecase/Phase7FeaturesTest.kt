@@ -79,7 +79,7 @@ class ShadowWorkingPdfDocument {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], shadows = [ShadowWorkingPdfDocument::class])
+@Config(sdk = [34], shadows = [ShadowWorkingPdfDocument::class])
 class Phase7FeaturesTest {
 
     private lateinit var context: Context
