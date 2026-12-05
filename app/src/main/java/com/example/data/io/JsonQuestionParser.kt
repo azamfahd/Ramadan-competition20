@@ -1,17 +1,21 @@
 package com.example.data.io
 
+import com.example.domain.model.QuestionCategories
 import com.example.domain.model.QuestionImport
+import com.example.domain.model.QuestionType
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * محلل JSON يقبل مصفوفة من الكائنات أو كائناً مفرداً.
+ * محلل JSON يدعم الحقول الموسعة (options, type, category, surah, ayah, dayId) والتعرف الذكي.
  */
 class JsonQuestionParser : QuestionParser {
 
     override val supportedExtensions: List<String> = listOf("json")
 
-    override fun parse(content: String): ParseResult {
+    override fun parse(content: String): ParseResult = parseWithOptions(content, smartClassify = true)
+
+    fun parseWithOptions(content: String, smartClassify: Boolean = true): ParseResult {
         val valid = mutableListOf<ParsedQuestion>()
         val errors = mutableListOf<ParseError>()
 
@@ -38,38 +42,90 @@ class JsonQuestionParser : QuestionParser {
             val rowNumber = i + 1
             try {
                 val obj = array.getJSONObject(i)
-                val sectionId = getIntFlexible(obj, "sectionId", "section_id", "section")
-                    ?: throw IllegalArgumentException("sectionId مفقود")
-                if (sectionId !in 1..9) {
-                    throw IllegalArgumentException("sectionId خارج النطاق 1..9: $sectionId")
+                val hasSectionKey = hasAnyKey(obj, "sectionId", "section_id", "section")
+                val sectionId = if (hasSectionKey) {
+                    val s = getIntFlexible(obj, "sectionId", "section_id", "section")
+                        ?: throw IllegalArgumentException("sectionId مفقود")
+                    if (s !in 1..9) {
+                        throw IllegalArgumentException("sectionId خارج النطاق 1..9: $s")
+                    }
+                    s
+                } else {
+                    0
                 }
 
                 val text = getStringFlexible(obj, "text", "question", "السؤال")
                     ?: throw IllegalArgumentException("text مفقود")
+                val options = extractOptions(obj)
+                val correctOptionIdx = getIntFlexible(obj, "correctOptionIndex", "correct_option_index", "correctOption", "correct_option")
                 val correctAnswer = getStringFlexible(obj, "correctAnswer", "correct_answer", "answer", "الإجابة")
-                    ?: throw IllegalArgumentException("correctAnswer مفقود")
+                    ?: if (correctOptionIdx != null && correctOptionIdx in options.indices) options[correctOptionIdx]
+                    else throw IllegalArgumentException("correctAnswer مفقود")
 
                 val difficulty = getIntFlexible(obj, "difficulty") ?: 1
-                val points = getIntFlexible(obj, "points") ?: defaultPointsFor(sectionId)
+                val explicitPoints = getIntFlexible(obj, "points")
                 val axisName = if (sectionId == 1) getStringFlexible(obj, "axis", "axisName", "المحور") else null
 
-                valid += ParsedQuestion(
-                    rowNumber = rowNumber,
-                    data = QuestionImport(
-                        sectionId = sectionId,
-                        axisName = axisName,
-                        text = text,
-                        correctAnswer = correctAnswer,
-                        difficulty = difficulty.coerceIn(1, 3),
-                        points = points.coerceAtLeast(1)
-                    )
+                val base = QuestionImport(
+                    sectionId = sectionId,
+                    axisName = axisName,
+                    text = text,
+                    correctAnswer = correctAnswer,
+                    difficulty = difficulty.coerceIn(1, 3),
+                    points = (explicitPoints ?: defaultPointsFor(sectionId)).coerceAtLeast(1),
+                    questionType = SmartQuestionClassifier.parseQuestionType(
+                        getStringFlexible(obj, "questionType", "question_type", "type", "النوع")
+                    ) ?: QuestionType.DIRECT,
+                    category = getStringFlexible(obj, "category", "التصنيف") ?: QuestionCategories.defaults.first(),
+                    options = options,
+                    correctOptionIndex = correctOptionIdx?.takeIf { it in options.indices },
+                    requiredLetter = getStringFlexible(obj, "requiredLetter", "required_letter", "letter", "الحرف"),
+                    surahName = getStringFlexible(obj, "surahName", "surah_name", "surah", "السورة"),
+                    ayahNumber = getStringFlexible(obj, "ayahNumber", "ayah_number", "ayah", "الآية"),
+                    explanation = getStringFlexible(obj, "explanation", "الشرح"),
+                    sourceReference = getStringFlexible(obj, "sourceReference", "source_reference", "reference", "المصدر"),
+                    targetDayId = getIntFlexible(obj, "dayId", "day_id", "day", "اليوم")?.takeIf { it in 1..30 }
                 )
+
+                val enriched = SmartQuestionClassifier.enrich(
+                    raw = base,
+                    allowInferSection = !hasSectionKey,
+                    smartClassify = smartClassify
+                ).let { q ->
+                    if (explicitPoints == null) q.copy(points = defaultPointsFor(q.sectionId)) else q
+                }
+
+                valid += ParsedQuestion(rowNumber = rowNumber, data = enriched)
             } catch (e: Exception) {
                 errors += ParseError(rowNumber, e.message ?: "خطأ غير معروف")
             }
         }
         return ParseResult(valid, errors)
     }
+
+    private fun extractOptions(obj: JSONObject): List<String> {
+        val arrKey = obj.keys().asSequence().firstOrNull { it.equals("options", ignoreCase = true) }
+        if (arrKey != null) {
+            val arr = obj.optJSONArray(arrKey)
+            if (arr != null) {
+                val list = mutableListOf<String>()
+                for (j in 0 until arr.length()) {
+                    val v = arr.optString(j, "").trim()
+                    if (v.isNotEmpty()) list += v
+                }
+                if (list.isNotEmpty()) return list.take(4)
+            }
+        }
+        return listOfNotNull(
+            getStringFlexible(obj, "option1", "opt1"),
+            getStringFlexible(obj, "option2", "opt2"),
+            getStringFlexible(obj, "option3", "opt3"),
+            getStringFlexible(obj, "option4", "opt4")
+        )
+    }
+
+    private fun hasAnyKey(obj: JSONObject, vararg keys: String): Boolean =
+        keys.any { k -> obj.keys().asSequence().any { it.equals(k, ignoreCase = true) } }
 
     private fun defaultPointsFor(sectionId: Int): Int = when (sectionId) {
         1 -> 2
@@ -79,6 +135,7 @@ class JsonQuestionParser : QuestionParser {
         5 -> 1
         6 -> 5
         7 -> 2
+        8 -> 3
         9 -> 10
         else -> 1
     }

@@ -15,11 +15,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -80,6 +83,8 @@ class ExportViewModel(
                     val mime = when (format) {
                         ExportFormat.PDF -> "application/pdf"
                         ExportFormat.EXCEL -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        ExportFormat.CSV -> "text/csv"
+                        ExportFormat.JSON -> "application/json"
                     }
                     _events.send(ExportEvent.Ready(uriString, mime))
                 }
@@ -132,27 +137,26 @@ fun ExportScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 600.dp)
+                    .widthIn(max = 640.dp)
+                    .verticalScroll(rememberScrollState())
                     .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 if (state.isExporting) {
                     CircularProgressIndicator()
-                    Spacer(modifier = Modifier.height(16.dp))
                     Text("جارٍ إنشاء التقرير...")
                 } else {
                     Text(
                         text = "اختر صيغة التقرير",
                         style = MaterialTheme.typography.headlineSmall
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "يشمل التقرير ترتيب الفرق والمتسابقين وسجل حركات النقاط",
+                        text = "يشمل التقرير ترتيب الفرق والمتسابقين وسجل حركات النقاط الكامل",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(28.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     ExportFormatCard(
                         icon = Icons.Filled.Description,
                         title = "PDF",
@@ -160,13 +164,26 @@ fun ExportScreen(
                         testTag = "export_pdf_card",
                         onClick = { viewModel.export(ExportFormat.PDF) }
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
                     ExportFormatCard(
                         icon = Icons.Filled.TableChart,
                         title = "Excel (.xlsx)",
                         description = "مصنف بثلاث أوراق عمل: الفرق، المتسابقون، وحركات النقاط",
                         testTag = "export_excel_card",
                         onClick = { viewModel.export(ExportFormat.EXCEL) }
+                    )
+                    ExportFormatCard(
+                        icon = Icons.Filled.GridOn,
+                        title = "CSV (.csv)",
+                        description = "جدول بيانات متوافق مع Excel و Google Sheets (UTF-8)",
+                        testTag = "export_csv_card",
+                        onClick = { viewModel.export(ExportFormat.CSV) }
+                    )
+                    ExportFormatCard(
+                        icon = Icons.Filled.Code,
+                        title = "JSON (.json)",
+                        description = "تصدير منظم للبيانات والنتائج للأرشفة والتحليل",
+                        testTag = "export_json_card",
+                        onClick = { viewModel.export(ExportFormat.JSON) }
                     )
                 }
             }
@@ -190,13 +207,13 @@ private fun ExportFormatCard(
             .testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.padding(20.dp),
+            modifier = Modifier.padding(18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = title,
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(40.dp),
                 tint = MaterialTheme.colorScheme.primary
             )
             Spacer(modifier = Modifier.width(16.dp))

@@ -19,16 +19,19 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -52,6 +55,7 @@ import kotlinx.coroutines.launch
 fun DaysScreen(
     onBack: (() -> Unit)? = null,
     onDayClick: (Int, DayStatus) -> Unit,
+    onPlannerClick: (() -> Unit)? = null,
     viewModel: DaysViewModel = appViewModel {
         DaysViewModel(
             getDays = it.useCases.getDays,
@@ -64,7 +68,24 @@ fun DaysScreen(
     val scope = rememberCoroutineScope()
 
     Scaffold(
-        topBar = { AppTopBar(title = "أيام المسابقة (30 يوماً)", onBack = onBack) },
+        topBar = {
+            AppTopBar(
+                title = "أيام المسابقة (30 يوماً)",
+                onBack = onBack,
+                actions = {
+                    if (onPlannerClick != null) {
+                        IconButton(
+                            onClick = onPlannerClick,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("days_planner_button")
+                        ) {
+                            Icon(Icons.Filled.EventNote, contentDescription = "المخطط الشهري")
+                        }
+                    }
+                }
+            )
+        },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { innerPadding ->
         Box(

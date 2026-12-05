@@ -9,6 +9,9 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface SessionAnswerDao {
+    @Query("SELECT * FROM session_answers ORDER BY created_at ASC, id ASC")
+    fun observeAll(): Flow<List<SessionAnswerEntity>>
+
     @Query("SELECT * FROM session_answers WHERE day_id = :dayId ORDER BY created_at ASC, id ASC")
     fun observeByDay(dayId: Int): Flow<List<SessionAnswerEntity>>
 
@@ -23,6 +26,9 @@ interface SessionAnswerDao {
 
     @Query("DELETE FROM session_answers WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("SELECT COUNT(*) FROM session_answers WHERE question_id = :questionId")
+    suspend fun countByQuestionId(questionId: Int): Int
 
     @Query("SELECT DISTINCT contestant_id FROM session_answers WHERE day_id = :dayId AND section_id = 2 AND contestant_id IS NOT NULL")
     suspend fun getAnsweredContestantsInSection2(dayId: Int): List<Int>

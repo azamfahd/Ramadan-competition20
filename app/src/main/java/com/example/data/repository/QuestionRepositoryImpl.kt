@@ -26,6 +26,9 @@ class QuestionRepositoryImpl(
     override fun observeAll(): Flow<List<Question>> =
         questionDao.observeAll().map { list -> list.map(mapper::toDomain) }
 
+    override fun observeAllIncludingArchived(): Flow<List<Question>> =
+        questionDao.observeAllIncludingArchived().map { list -> list.map(mapper::toDomain) }
+
     override fun observeBySection(sectionId: Int): Flow<List<Question>> =
         questionDao.observeBySection(sectionId).map { list -> list.map(mapper::toDomain) }
 
@@ -38,6 +41,9 @@ class QuestionRepositoryImpl(
     override suspend fun getQuestion(id: Int): Question? =
         questionDao.getById(id)?.let(mapper::toDomain)
 
+    override suspend fun getExistingTexts(): List<String> =
+        questionDao.getAllTexts()
+
     override suspend fun addQuestion(question: Question): Long =
         questionDao.insert(mapper.toEntity(question))
 
@@ -47,13 +53,19 @@ class QuestionRepositoryImpl(
     override suspend fun deleteQuestion(id: Int) =
         questionDao.deleteById(id)
 
+    override suspend fun setArchived(id: Int, archived: Boolean) =
+        questionDao.setArchived(id, archived)
+
     override suspend fun countBySection(sectionId: Int): Int =
         questionDao.countBySection(sectionId)
 
     override suspend fun markQuestionUsed(id: Int, used: Boolean) =
         questionDao.markUsed(id, used)
 
-    override suspend fun importQuestions(items: List<QuestionImport>): Int {
+    override suspend fun importQuestions(items: List<QuestionImport>): Int =
+        importQuestionsAndReturnIds(items).size
+
+    override suspend fun importQuestionsAndReturnIds(items: List<QuestionImport>): List<Pair<QuestionImport, Int>> {
         return db.withTransaction {
             val axisCache = mutableMapOf<String, Int>()
 
@@ -83,12 +95,22 @@ class QuestionRepositoryImpl(
                     axisId = axisId,
                     text = item.text,
                     answer = item.correctAnswer,
+                    options = item.options,
                     difficulty = item.difficulty,
-                    points = item.points
+                    points = item.points,
+                    questionType = item.questionType.name,
+                    category = item.category,
+                    correctOptionIndex = item.correctOptionIndex,
+                    requiredLetter = item.requiredLetter,
+                    surahName = item.surahName,
+                    ayahNumber = item.ayahNumber,
+                    explanation = item.explanation,
+                    sourceReference = item.sourceReference
                 )
             }
 
-            questionDao.insertAll(entities).size
+            val insertedIds = questionDao.insertAll(entities)
+            items.zip(insertedIds.map { it.toInt() })
         }
     }
 }

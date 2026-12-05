@@ -13,8 +13,10 @@ import com.example.domain.model.SectionBreakdown
 import com.example.domain.model.Team
 import com.example.domain.model.TeamDayTotal
 import com.example.domain.repository.LeaderboardRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 class LeaderboardRepositoryImpl(
@@ -28,10 +30,14 @@ class LeaderboardRepositoryImpl(
 ) : LeaderboardRepository {
 
     override fun observeTeamLeaderboard(): Flow<List<Team>> =
-        teamDao.observeAllOrderedByPoints().map { list -> list.map(teamMapper::toDomain) }
+        teamDao.observeAllOrderedByPoints()
+            .map { list -> list.map(teamMapper::toDomain) }
+            .flowOn(Dispatchers.Default)
 
     override fun observeContestantLeaderboard(): Flow<List<Contestant>> =
-        contestantDao.observeAllOrderedByPoints().map { list -> list.map(contestantMapper::toDomain) }
+        contestantDao.observeAllOrderedByPoints()
+            .map { list -> list.map(contestantMapper::toDomain) }
+            .flowOn(Dispatchers.Default)
 
     override fun observeDayReport(dayId: Int): Flow<DayReport> = combine(
         teamDao.observeAll(),
@@ -62,13 +68,14 @@ class LeaderboardRepositoryImpl(
             9 to "الفقرة 9 — الختامية"
         )
         val dbNameMap = dbSections.associate { it.id to "الفقرة ${it.id} — ${it.name}" }
+        val sectionTotalMap = sectionTotals.associate { (it.section_id to it.team_id) to it.total }
 
         val teamA = teamsDomain.getOrNull(0)
         val teamB = teamsDomain.getOrNull(1)
 
         val sections = (1..9).map { secId ->
-            val a = sectionTotals.firstOrNull { it.section_id == secId && it.team_id == teamA?.id }?.total ?: 0
-            val b = sectionTotals.firstOrNull { it.section_id == secId && it.team_id == teamB?.id }?.total ?: 0
+            val a = teamA?.let { sectionTotalMap[secId to it.id] } ?: 0
+            val b = teamB?.let { sectionTotalMap[secId to it.id] } ?: 0
             SectionBreakdown(
                 sectionId = secId,
                 sectionName = dbNameMap[secId] ?: fallbackNames[secId] ?: "فقرة $secId",
@@ -78,5 +85,5 @@ class LeaderboardRepositoryImpl(
         }
 
         DayReport(dayId = dayId, teams = teamDayTotals, sections = sections)
-    }
+    }.flowOn(Dispatchers.Default)
 }

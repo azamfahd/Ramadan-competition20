@@ -22,12 +22,17 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -71,6 +76,11 @@ fun HomeScreen(
     onLeaderboard: () -> Unit,
     onSettings: () -> Unit,
     onStartDay: (Int) -> Unit,
+    onPlanner: () -> Unit = {},
+    onAnalytics: () -> Unit = {},
+    onAudienceDisplay: () -> Unit = {},
+    onLanHub: () -> Unit = {},
+    onTeamClient: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: HomeViewModel = appViewModel {
         HomeViewModel(
@@ -78,7 +88,8 @@ fun HomeScreen(
             getContestants = it.useCases.getContestants,
             getQuestions = it.useCases.getQuestions,
             getDays = it.useCases.getDays,
-            getSections = it.useCases.getSections
+            getSections = it.useCases.getSections,
+            plannerRepository = it.repositories.plannerRepository
         )
     }
 ) {
@@ -122,6 +133,14 @@ fun HomeScreen(
                     questionCount = state.questionCount,
                     completedDays = state.completedDaysCount,
                     sectionCount = state.sections.size
+                )
+            }
+
+            item {
+                ReadinessProgressCard(
+                    preparedDaysCount = state.preparedDaysCount,
+                    totalAssignedQuestions = state.totalAssignedQuestions,
+                    onOpenPlanner = onPlanner
                 )
             }
 
@@ -178,6 +197,61 @@ fun HomeScreen(
                             accent = MaterialTheme.colorScheme.secondary,
                             onClick = onLeaderboard,
                             testTag = "home_leaderboard_tile",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        DashboardTile(
+                            title = "المخطط الشهري",
+                            subtitle = "توزيع أسئلة 30 يوماً",
+                            icon = Icons.Filled.EventNote,
+                            accent = MaterialTheme.colorScheme.primary,
+                            onClick = onPlanner,
+                            testTag = "home_planner_tile",
+                            modifier = Modifier.weight(1f)
+                        )
+                        DashboardTile(
+                            title = "الإحصائيات والتقارير",
+                            subtitle = "الرسوم البيانية والتحليل",
+                            icon = Icons.Filled.BarChart,
+                            accent = MaterialTheme.colorScheme.tertiary,
+                            onClick = onAnalytics,
+                            testTag = "home_analytics_tile",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    DashboardTile(
+                        title = "شاشة العرض الجماهيري",
+                        subtitle = "عرض مباشر متزامن للجمهور والشاشات الخارجية",
+                        icon = Icons.Filled.Cast,
+                        accent = MaterialTheme.colorScheme.secondary,
+                        onClick = onAudienceDisplay,
+                        testTag = "home_audience_tile",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        DashboardTile(
+                            title = "البث المحلي (TV وفرق)",
+                            subtitle = "ربط التلفاز وهواتف الفرق بالـ Wi-Fi",
+                            icon = Icons.Filled.Wifi,
+                            accent = MaterialTheme.colorScheme.primary,
+                            onClick = onLanHub,
+                            testTag = "home_lan_hub_tile",
+                            modifier = Modifier.weight(1f)
+                        )
+                        DashboardTile(
+                            title = "وضع رئيس الفريق",
+                            subtitle = "الانضمام بجرس السرعة والإجابات",
+                            icon = Icons.Filled.Devices,
+                            accent = MaterialTheme.colorScheme.tertiary,
+                            onClick = onTeamClient,
+                            testTag = "home_team_client_tile",
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -565,6 +639,70 @@ private fun SectionPreviewChip(section: Section, onClick: () -> Unit) {
 }
 
 @Composable
+private fun ReadinessProgressCard(
+    preparedDaysCount: Int,
+    totalAssignedQuestions: Int,
+    onOpenPlanner: () -> Unit
+) {
+    val ratio = (preparedDaysCount / 30f).coerceIn(0f, 1f)
+    val percent = ((preparedDaysCount * 100) / 30).coerceIn(0, 100)
+    Card(
+        onClick = onOpenPlanner,
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_readiness_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "مؤشر جاهزية الشهر (30 يوماً)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "$preparedDaysCount / 30 يوماً ($percent%)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            LinearProgressIndicator(
+                progress = { ratio },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(MaterialTheme.shapes.small)
+            )
+            Text(
+                text = if (preparedDaysCount >= 30) {
+                    "ممتاز! جميع أيام الشهر مغطاة بـ $totalAssignedQuestions سؤالاً."
+                } else if (totalAssignedQuestions > 0) {
+                    "$totalAssignedQuestions سؤال موزع حتى الآن • اضغط لإكمال تجهيز الأيام المتبقية."
+                } else {
+                    "لم يتم توزيع أسئلة على الأيام بعد • اضغط لفتح المخطط الشهري والتوزيع الذكي."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
 private fun ArchitectureStatusCard() {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -585,12 +723,12 @@ private fun ArchitectureStatusCard() {
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "المرحلة الأولى: معمارية Clean + Room مكتملة",
+                    text = "المنصة المتكاملة لإدارة المسابقات الرمضانية",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = "10 جداول Room • محرك النقاط ScoreEngine • 9 فقرات • 30 يوماً جاهزة للتشغيل",
+                    text = "9 فقرات كاملة • الفقرة القرآنية • الاستيراد الذكي • المخطط الشهري • الإحصائيات",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

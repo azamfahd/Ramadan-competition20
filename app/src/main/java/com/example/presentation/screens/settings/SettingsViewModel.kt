@@ -64,6 +64,19 @@ class SettingsViewModel(
         }
     }
 
+    fun setCompetitionMetadata(name: String, organizer: String, hijriYear: String) {
+        viewModelScope.launch {
+            updateSettings {
+                it.copy(
+                    competitionName = name.trim().ifBlank { "المسابقة الرمضانية" },
+                    organizerName = organizer.trim().ifBlank { "حمزة الفهيدي" },
+                    hijriYear = hijriYear.trim().ifBlank { "1447هـ" }
+                )
+            }
+            _events.send(SettingsEvent.Info("تم حفظ بيانات المسابقة"))
+        }
+    }
+
     fun resetSessionData() {
         viewModelScope.launch {
             resetData()

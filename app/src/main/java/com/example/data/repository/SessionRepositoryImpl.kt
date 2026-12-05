@@ -354,6 +354,159 @@ class SessionRepositoryImpl(
         }
     }
 
+    override suspend fun submitSection7Result(
+        dayId: Int,
+        questionId: Int,
+        teamId: Int,
+        isCorrect: Boolean,
+        pointsAwarded: Int,
+        reason: String
+    ): Long = submitFlexibleSectionResult(
+        dayId = dayId,
+        sectionId = 7,
+        questionId = questionId,
+        teamId = teamId,
+        isCorrect = isCorrect,
+        pointsAwarded = pointsAwarded,
+        reason = reason
+    )
+
+    override suspend fun submitSection8QuranResult(
+        dayId: Int,
+        questionId: Int,
+        teamId: Int,
+        isCorrect: Boolean,
+        pointsAwarded: Int,
+        reason: String
+    ): Long = submitFlexibleSectionResult(
+        dayId = dayId,
+        sectionId = 8,
+        questionId = questionId,
+        teamId = teamId,
+        isCorrect = isCorrect,
+        pointsAwarded = pointsAwarded,
+        reason = reason
+    )
+
+    override suspend fun submitSection8Transfer(
+        dayId: Int,
+        fromTeamId: Int,
+        toTeamId: Int,
+        points: Int,
+        reason: String
+    ): Long = db.withTransaction {
+        require(fromTeamId != toTeamId) { "يجب اختيار فريقين مختلفين للتحويل" }
+        require(points >= ScoringRules.S8_MIN_TRANSFER) { "الحد الأدنى للتحويل نقطة واحدة" }
+
+        val answerId = sessionAnswerDao.insert(
+            SessionAnswerEntity(
+                dayId = dayId,
+                sectionId = 8,
+                questionId = 0,
+                teamId = toTeamId,
+                contestantId = null,
+                isCorrect = true,
+                pointsAwarded = points
+            )
+        )
+
+        when (
+            val result = scoreEngine.apply(
+                ScoreEvent.Transfer(
+                    dayId = dayId,
+                    sectionId = 8,
+                    fromTeamId = fromTeamId,
+                    toTeamId = toTeamId,
+                    points = points,
+                    reason = reason.ifBlank { "تحويل نقاط في الفقرة 8" },
+                    relatedAnswerId = answerId
+                )
+            )
+        ) {
+            is ScoreResult.Failure -> error(result.message)
+            is ScoreResult.Success -> answerId
+        }
+    }
+
+    override suspend fun submitSection9Result(
+        dayId: Int,
+        questionId: Int,
+        teamId: Int,
+        isCorrect: Boolean,
+        pointsAwarded: Int,
+        reason: String
+    ): Long = submitFlexibleSectionResult(
+        dayId = dayId,
+        sectionId = 9,
+        questionId = questionId,
+        teamId = teamId,
+        isCorrect = isCorrect,
+        pointsAwarded = pointsAwarded,
+        reason = reason
+    )
+
+    private suspend fun submitFlexibleSectionResult(
+        dayId: Int,
+        sectionId: Int,
+        questionId: Int,
+        teamId: Int,
+        isCorrect: Boolean,
+        pointsAwarded: Int,
+        reason: String
+    ): Long = db.withTransaction {
+        val answerId = sessionAnswerDao.insert(
+            SessionAnswerEntity(
+                dayId = dayId,
+                sectionId = sectionId,
+                questionId = questionId,
+                teamId = teamId,
+                contestantId = null,
+                isCorrect = isCorrect,
+                pointsAwarded = pointsAwarded
+            )
+        )
+
+        if (pointsAwarded > 0) {
+            when (
+                val result = scoreEngine.apply(
+                    ScoreEvent.TeamBonus(
+                        dayId = dayId,
+                        sectionId = sectionId,
+                        teamId = teamId,
+                        points = pointsAwarded,
+                        reason = reason,
+                        relatedAnswerId = answerId
+                    )
+                )
+            ) {
+                is ScoreResult.Failure -> error(result.message)
+                is ScoreResult.Success -> Unit
+            }
+        } else if (pointsAwarded < 0) {
+            when (
+                val result = scoreEngine.apply(
+                    ScoreEvent.WrongAnswer(
+                        dayId = dayId,
+                        sectionId = sectionId,
+                        questionId = questionId,
+                        contestantId = null,
+                        teamId = teamId,
+                        penalty = pointsAwarded,
+                        reason = reason,
+                        relatedAnswerId = answerId
+                    )
+                )
+            ) {
+                is ScoreResult.Failure -> error(result.message)
+                is ScoreResult.Success -> Unit
+            }
+        }
+        if (questionId > 0) {
+            questionDao.markUsed(questionId, true)
+        }
+        answerId
+    }
+
     override suspend fun undoLastAnswer(dayId: Int): Int = db.withTransaction {
         val last = sessionAnswerDao.getLastForDay(dayId)
             ?: error("لا توجد إجابات للتراجع عنها")
@@ -381,6 +534,9 @@ class SessionRepositoryImpl(
             }
 
             sessionAnswerDao.deleteById(target.id)
+            if (target.questionId > 0 && sessionAnswerDao.countByQuestionId(target.questionId) == 0) {
+                questionDao.markUsed(target.questionId, false)
+            }
         }
         last.sectionId
     }

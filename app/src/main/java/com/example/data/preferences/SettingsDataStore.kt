@@ -23,6 +23,9 @@ class SettingsDataStore(private val context: Context) {
         val CONTESTANT_COUNT = intPreferencesKey("contestant_count")
         val SOUND_ENABLED = booleanPreferencesKey("sound_enabled")
         val DEFAULT_TIMER = intPreferencesKey("default_timer_seconds")
+        val COMPETITION_NAME = stringPreferencesKey("competition_name")
+        val ORGANIZER_NAME = stringPreferencesKey("organizer_name")
+        val HIJRI_YEAR = stringPreferencesKey("hijri_year")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -37,6 +40,9 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.CONTESTANT_COUNT] = next.contestantCount.coerceIn(2, 30)
             prefs[Keys.SOUND_ENABLED] = next.soundEnabled
             prefs[Keys.DEFAULT_TIMER] = next.defaultTimerSeconds
+            prefs[Keys.COMPETITION_NAME] = next.competitionName.ifBlank { "المسابقة الرمضانية" }
+            prefs[Keys.ORGANIZER_NAME] = next.organizerName.ifBlank { "حمزة الفهيدي" }
+            prefs[Keys.HIJRI_YEAR] = next.hijriYear.ifBlank { "1447هـ" }
         }
     }
 
@@ -68,7 +74,10 @@ class SettingsDataStore(private val context: Context) {
             isDarkTheme = mode == ThemeMode.DARK,
             contestantCount = prefs[Keys.CONTESTANT_COUNT] ?: 12,
             soundEnabled = prefs[Keys.SOUND_ENABLED] ?: true,
-            defaultTimerSeconds = prefs[Keys.DEFAULT_TIMER] ?: 30
+            defaultTimerSeconds = prefs[Keys.DEFAULT_TIMER] ?: 30,
+            competitionName = prefs[Keys.COMPETITION_NAME] ?: "المسابقة الرمضانية",
+            organizerName = prefs[Keys.ORGANIZER_NAME] ?: "حمزة الفهيدي",
+            hijriYear = prefs[Keys.HIJRI_YEAR] ?: "1447هـ"
         )
     }
 }

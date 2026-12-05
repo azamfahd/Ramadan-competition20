@@ -7,6 +7,9 @@ import com.example.data.io.ExcelExporter
 import com.example.data.io.JsonQuestionParser
 import com.example.data.io.PdfExporter
 import com.example.data.io.QuestionParser
+import com.example.data.io.QuestionTemplateExporter
+import com.example.data.io.SmartTextQuestionParser
+import com.example.data.io.XlsxQuestionParser
 import com.example.data.local.db.AppDatabase
 import com.example.data.mapper.AxisMapper
 import com.example.data.mapper.ContestantMapper
@@ -16,24 +19,30 @@ import com.example.data.mapper.ScoreTransactionMapper
 import com.example.data.mapper.SessionAnswerMapper
 import com.example.data.mapper.TeamMapper
 import com.example.data.preferences.SettingsDataStore
+import com.example.data.repository.AnalyticsRepositoryImpl
+import com.example.data.repository.AuditRepositoryImpl
 import com.example.data.repository.AxisRepositoryImpl
 import com.example.data.repository.BackupRepositoryImpl
 import com.example.data.repository.ContestantRepositoryImpl
 import com.example.data.repository.DayRepositoryImpl
 import com.example.data.repository.ExportRepositoryImpl
 import com.example.data.repository.LeaderboardRepositoryImpl
+import com.example.data.repository.PlannerRepositoryImpl
 import com.example.data.repository.QuestionRepositoryImpl
 import com.example.data.repository.ScoreRepositoryImpl
 import com.example.data.repository.SessionRepositoryImpl
 import com.example.data.repository.SettingsRepositoryImpl
 import com.example.data.repository.TeamRepositoryImpl
 import com.example.data.scoring.ScoreEngineImpl
+import com.example.domain.repository.AnalyticsRepository
+import com.example.domain.repository.AuditRepository
 import com.example.domain.repository.AxisRepository
 import com.example.domain.repository.BackupRepository
 import com.example.domain.repository.ContestantRepository
 import com.example.domain.repository.DayRepository
 import com.example.domain.repository.ExportRepository
 import com.example.domain.repository.LeaderboardRepository
+import com.example.domain.repository.PlannerRepository
 import com.example.domain.repository.QuestionRepository
 import com.example.domain.repository.ScoreRepository
 import com.example.domain.repository.SessionRepository
@@ -91,26 +100,52 @@ class RepositoryModule(
         contestantMapper = contestantMapper
     )
 
-    private val pdfExporter = PdfExporter(context)
-    private val excelExporter = ExcelExporter(context)
-    private val backupManager = DatabaseBackupManager(context, database)
+    val plannerRepository: PlannerRepository = PlannerRepositoryImpl(
+        db = database,
+        assignmentDao = database.questionAssignmentDao(),
+        questionDao = database.questionDao()
+    )
 
-    val exportRepository: ExportRepository = ExportRepositoryImpl(
-        context = context,
+    val auditRepository: AuditRepository = AuditRepositoryImpl(
+        auditLogDao = database.auditLogDao()
+    )
+
+    val analyticsRepository: AnalyticsRepository = AnalyticsRepositoryImpl(
         teamDao = database.teamDao(),
         contestantDao = database.contestantDao(),
-        scoreTransactionDao = database.scoreTransactionDao(),
-        pdfExporter = pdfExporter,
-        excelExporter = excelExporter,
+        dayDao = database.dayDao(),
+        sectionDao = database.sectionDao(),
+        questionDao = database.questionDao(),
+        sessionAnswerDao = database.sessionAnswerDao(),
         teamMapper = teamMapper,
-        contestantMapper = contestantMapper,
-        txMapper = scoreTransactionMapper
+        contestantMapper = contestantMapper
     )
 
-    val backupRepository: BackupRepository = BackupRepositoryImpl(
-        context = context,
-        manager = backupManager
-    )
+    private val pdfExporter by lazy { PdfExporter(context) }
+    private val excelExporter by lazy { ExcelExporter(context) }
+    private val backupManager by lazy { DatabaseBackupManager(context, database) }
+    val templateExporter by lazy { QuestionTemplateExporter(context) }
+
+    val exportRepository: ExportRepository by lazy {
+        ExportRepositoryImpl(
+            context = context,
+            teamDao = database.teamDao(),
+            contestantDao = database.contestantDao(),
+            scoreTransactionDao = database.scoreTransactionDao(),
+            pdfExporter = pdfExporter,
+            excelExporter = excelExporter,
+            teamMapper = teamMapper,
+            contestantMapper = contestantMapper,
+            txMapper = scoreTransactionMapper
+        )
+    }
+
+    val backupRepository: BackupRepository by lazy {
+        BackupRepositoryImpl(
+            context = context,
+            manager = backupManager
+        )
+    }
 
     val scoreEngine: ScoreEngine = ScoreEngineImpl(
         db = database,
@@ -132,8 +167,12 @@ class RepositoryModule(
         transferDao = database.transferDao()
     )
 
-    val questionParsers: Set<QuestionParser> = setOf(
-        CsvQuestionParser(),
-        JsonQuestionParser()
-    )
+    val questionParsers: Set<QuestionParser> by lazy {
+        setOf(
+            CsvQuestionParser(),
+            JsonQuestionParser(),
+            XlsxQuestionParser(),
+            SmartTextQuestionParser()
+        )
+    }
 }

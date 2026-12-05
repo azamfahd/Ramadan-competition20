@@ -27,5 +27,14 @@ data class QuestionEntity(
     @ColumnInfo(name = "options") val options: List<String> = emptyList(),
     @ColumnInfo(name = "difficulty", defaultValue = "1") val difficulty: Int = 1,
     @ColumnInfo(name = "points", defaultValue = "1") val points: Int = 1,
-    @ColumnInfo(name = "is_used", defaultValue = "0") val isUsed: Boolean = false
+    @ColumnInfo(name = "is_used", defaultValue = "0") val isUsed: Boolean = false,
+    @ColumnInfo(name = "question_type", defaultValue = "DIRECT") val questionType: String = "DIRECT",
+    @ColumnInfo(name = "category", defaultValue = "منوعات") val category: String = "منوعات",
+    @ColumnInfo(name = "correct_option_index") val correctOptionIndex: Int? = null,
+    @ColumnInfo(name = "required_letter") val requiredLetter: String? = null,
+    @ColumnInfo(name = "surah_name") val surahName: String? = null,
+    @ColumnInfo(name = "ayah_number") val ayahNumber: String? = null,
+    @ColumnInfo(name = "explanation") val explanation: String? = null,
+    @ColumnInfo(name = "source_reference") val sourceReference: String? = null,
+    @ColumnInfo(name = "is_archived", defaultValue = "0") val isArchived: Boolean = false
 )

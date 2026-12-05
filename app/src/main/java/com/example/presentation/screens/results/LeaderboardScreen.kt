@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material3.Card
@@ -54,6 +55,7 @@ import com.example.presentation.theme.GoldBurnished
 fun LeaderboardScreen(
     onBack: (() -> Unit)? = null,
     onExportClick: () -> Unit = {},
+    onAnalyticsClick: (() -> Unit)? = null,
     viewModel: LeaderboardViewModel = appViewModel {
         LeaderboardViewModel(it.useCases.getLeaderboard)
     }
@@ -67,6 +69,19 @@ fun LeaderboardScreen(
                 title = "لوحة الصدارة",
                 onBack = onBack,
                 actions = {
+                    if (onAnalyticsClick != null) {
+                        IconButton(
+                            onClick = onAnalyticsClick,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("leaderboard_analytics_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.BarChart,
+                                contentDescription = "الإحصائيات والتحليلات"
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onExportClick,
                         modifier = Modifier

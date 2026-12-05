@@ -30,5 +30,70 @@ object Migrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+    val MIGRATION_5_6 = object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE questions ADD COLUMN question_type TEXT NOT NULL DEFAULT 'DIRECT'")
+            db.execSQL("ALTER TABLE questions ADD COLUMN category TEXT NOT NULL DEFAULT 'منوعات'")
+            db.execSQL("ALTER TABLE questions ADD COLUMN correct_option_index INTEGER DEFAULT NULL")
+            db.execSQL("ALTER TABLE questions ADD COLUMN required_letter TEXT DEFAULT NULL")
+            db.execSQL("ALTER TABLE questions ADD COLUMN surah_name TEXT DEFAULT NULL")
+            db.execSQL("ALTER TABLE questions ADD COLUMN ayah_number TEXT DEFAULT NULL")
+            db.execSQL("ALTER TABLE questions ADD COLUMN explanation TEXT DEFAULT NULL")
+            db.execSQL("ALTER TABLE questions ADD COLUMN source_reference TEXT DEFAULT NULL")
+            db.execSQL("ALTER TABLE questions ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS question_assignments (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    day_id INTEGER NOT NULL,
+                    section_id INTEGER NOT NULL,
+                    question_id INTEGER NOT NULL,
+                    sequence_order INTEGER NOT NULL DEFAULT 0,
+                    is_reserve INTEGER NOT NULL DEFAULT 0,
+                    FOREIGN KEY(day_id) REFERENCES days(id) ON DELETE CASCADE,
+                    FOREIGN KEY(section_id) REFERENCES sections(id) ON DELETE CASCADE,
+                    FOREIGN KEY(question_id) REFERENCES questions(id) ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_question_assignments_day_id ON question_assignments(day_id)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_question_assignments_section_id ON question_assignments(section_id)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_question_assignments_question_id ON question_assignments(question_id)")
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS index_question_assignments_day_id_section_id_question_id ON question_assignments(day_id, section_id, question_id)"
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS audit_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    operation TEXT NOT NULL,
+                    entity_type TEXT NOT NULL,
+                    entity_id TEXT NOT NULL,
+                    details TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+
+            db.execSQL(
+                "UPDATE sections SET name = 'السؤال المشترك والسرعة', description = 'سؤال مشترك للفريقين أو تحدي السرعة' WHERE id = 7"
+            )
+            db.execSQL(
+                "UPDATE sections SET name = 'الفقرة القرآنية', description = 'السؤال الجماعي القرآني وتحويل النقاط' WHERE id = 8"
+            )
+            db.execSQL(
+                "UPDATE sections SET name = 'الفقرة الختامية المفتوحة', description = 'السؤال الختامي التحليلي وتقييم المعايير' WHERE id = 9"
+            )
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(
+        MIGRATION_1_2,
+        MIGRATION_2_3,
+        MIGRATION_3_4,
+        MIGRATION_4_5,
+        MIGRATION_5_6
+    )
 }

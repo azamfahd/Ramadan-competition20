@@ -74,6 +74,35 @@ data class Section6State(
     val isSubmitted: Boolean = false
 )
 
+data class Section7State(
+    val questions: List<Question> = emptyList(),
+    val selectedQuestion: Question? = null,
+    val teamA: Team? = null,
+    val teamB: Team? = null,
+    val teamAEvaluated: Boolean = false,
+    val teamBEvaluated: Boolean = false,
+    val speedWinnerTeamId: Int? = null
+)
+
+data class Section8State(
+    val questions: List<Question> = emptyList(),
+    val selectedQuestion: Question? = null,
+    val teamA: Team? = null,
+    val teamB: Team? = null,
+    val teamAEvaluated: Boolean = false,
+    val teamBEvaluated: Boolean = false,
+    val transferDone: Boolean = false
+)
+
+data class Section9State(
+    val questions: List<Question> = emptyList(),
+    val selectedQuestion: Question? = null,
+    val teamA: Team? = null,
+    val teamB: Team? = null,
+    val teamAEvaluated: Boolean = false,
+    val teamBEvaluated: Boolean = false
+)
+
 data class WizardState(
     val dayId: Int,
     val currentSection: Int = 1,
@@ -86,10 +115,15 @@ data class WizardState(
     val section4: Section4State = Section4State(),
     val section5: Section5State = Section5State(),
     val section6: Section6State = Section6State(),
+    val section7: Section7State = Section7State(),
+    val section8: Section8State = Section8State(),
+    val section9: Section9State = Section9State(),
     val hasAnswersToUndo: Boolean = false,
     val isLoading: Boolean = true,
     val isBusy: Boolean = false,
-    val totalSections: Int = 9
+    val totalSections: Int = 9,
+    val defaultTimerSeconds: Int = 30,
+    val soundEnabled: Boolean = true
 )
 
 sealed interface WizardEvent {

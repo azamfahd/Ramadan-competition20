@@ -4,14 +4,27 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -21,21 +34,26 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.RamadanQuizApp
 import com.example.di.appViewModel
+import com.example.domain.model.Question
 import com.example.presentation.common.components.ConfirmDialog
 import com.example.presentation.common.components.EmptyState
 import com.example.presentation.common.components.LoadingIndicator
@@ -47,6 +65,11 @@ import com.example.presentation.screens.session.sections.Section3View
 import com.example.presentation.screens.session.sections.Section4View
 import com.example.presentation.screens.session.sections.Section5View
 import com.example.presentation.screens.session.sections.Section6View
+import com.example.presentation.screens.session.sections.Section7View
+import com.example.presentation.screens.session.sections.Section8View
+import com.example.presentation.screens.session.sections.Section9View
+import com.example.presentation.theme.ErrorCrimson
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -54,6 +77,8 @@ fun SessionWizardScreen(
     dayId: Int,
     onBackClick: () -> Unit,
     onFinishDay: (Int) -> Unit,
+    onOpenAudienceDisplay: (() -> Unit)? = null,
+    onOpenLanHub: (() -> Unit)? = null,
     viewModel: SessionWizardViewModel = appViewModel {
         SessionWizardViewModel(
             dayId = dayId,
@@ -72,13 +97,100 @@ fun SessionWizardScreen(
             submitSection4 = it.useCases.submitSection4,
             submitSection5 = it.useCases.submitSection5,
             submitSection6 = it.useCases.submitSection6,
-            undoLastAnswer = it.useCases.undoLastAnswer
+            undoLastAnswer = it.useCases.undoLastAnswer,
+            submitSection7 = it.useCases.submitSection7,
+            submitSection8Quran = it.useCases.submitSection8Quran,
+            submitSection8Transfer = it.useCases.submitSection8Transfer,
+            submitSection9 = it.useCases.submitSection9,
+            observeDayAssignments = it.repositories.plannerRepository::observeDayAssignments,
+            getSettings = it.useCases.getSettings,
+            auditRepository = it.repositories.auditRepository
         )
     }
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showUndoDialog by remember { mutableStateOf(false) }
+
+    var timerSecondsLeft by remember(state.currentSection, state.defaultTimerSeconds) {
+        mutableIntStateOf(state.defaultTimerSeconds)
+    }
+    var timerRunning by remember(state.currentSection) { mutableStateOf(false) }
+    var showAudienceAnswer by remember(state.currentSection) { mutableStateOf(false) }
+
+    val app = LocalContext.current.applicationContext as? RamadanQuizApp
+    val audienceHolder = app?.container?.audienceDisplayHolder
+    val audioPlayer = app?.container?.quizAudioPlayer
+    val lanManager = app?.container?.lanSessionManager
+    val lanStatusState = lanManager?.status?.collectAsStateWithLifecycle()
+
+    LaunchedEffect(timerRunning, state.currentSection, state.soundEnabled) {
+        while (timerRunning && timerSecondsLeft > 0) {
+            delay(1_000L)
+            timerSecondsLeft = (timerSecondsLeft - 1).coerceAtLeast(0)
+            if (state.soundEnabled) {
+                when (timerSecondsLeft) {
+                    in 1..5 -> audioPlayer?.playCountdownTick()
+                    0 -> audioPlayer?.playTimeUp()
+                }
+            }
+            if (timerSecondsLeft == 0) {
+                timerRunning = false
+            }
+        }
+    }
+
+    val activeQuestionForSync: Question? = when (state.currentSection) {
+        1 -> if (state.section1.step == S1Step.ANSWER_TEAM_B) state.section1.teamBQuestion else state.section1.teamAQuestion
+        2 -> state.section2.selectedQuestion
+        3 -> if (state.section3.step == S3Step.ANSWER_TEAM_B) state.section3.teamBQuestion else state.section3.teamAQuestion
+        4 -> state.section4.selectedQuestion
+        5 -> state.section5.statements.firstOrNull()
+        6 -> state.section6.question
+        7 -> state.section7.selectedQuestion
+        8 -> state.section8.selectedQuestion
+        9 -> state.section9.selectedQuestion
+        else -> null
+    }
+
+    LaunchedEffect(state.currentSection, activeQuestionForSync?.id) {
+        lanManager?.resetQuestionRound()
+    }
+
+    LaunchedEffect(state, timerSecondsLeft, timerRunning, showAudienceAnswer) {
+        val holder = audienceHolder ?: return@LaunchedEffect
+        val currentSec = state.sections.firstOrNull { it.id == state.currentSection }
+        val activeQuestion = activeQuestionForSync
+        val activeTeamName: String? = when (state.currentSection) {
+            1 -> if (state.section1.step == S1Step.ANSWER_TEAM_B) state.section1.teamB?.name else state.section1.teamA?.name
+            2 -> state.section2.currentContestant?.name
+            3 -> if (state.section3.step == S3Step.ANSWER_TEAM_B) state.section3.teamB?.name else state.section3.teamA?.name
+            4 -> state.section4.selectedTeam?.name
+            5 -> if (state.section5.currentTeam == S5Team.TEAM_B) state.section5.teamB?.name else state.section5.teamA?.name
+            else -> null
+        }
+        val surahHint = activeQuestion?.surahName?.takeIf { it.isNotBlank() }?.let { surah ->
+            if (!activeQuestion.ayahNumber.isNullOrBlank()) "سورة $surah • آية ${activeQuestion.ayahNumber}" else "سورة $surah"
+        }
+        holder.update { prev ->
+            prev.copy(
+                dayId = state.dayId,
+                sectionNumber = state.currentSection,
+                sectionName = currentSec?.name ?: "الفقرة ${state.currentSection}",
+                questionText = activeQuestion?.text,
+                questionType = activeQuestion?.questionType?.name ?: "DIRECT",
+                options = activeQuestion?.options.orEmpty(),
+                requiredLetter = activeQuestion?.requiredLetter,
+                surahHint = surahHint,
+                revealedAnswer = activeQuestion?.answer,
+                showAnswer = showAudienceAnswer,
+                timerSecondsLeft = timerSecondsLeft,
+                timerRunning = timerRunning,
+                activeTeamName = activeTeamName,
+                teams = state.teams
+            )
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -120,6 +232,32 @@ fun SessionWizardScreen(
                     }
                 },
                 actions = {
+                    if (onOpenLanHub != null) {
+                        IconButton(
+                            onClick = onOpenLanHub,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("wizard_lan_hub_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Wifi,
+                                contentDescription = "البث المحلي وأجهزة الفرق"
+                            )
+                        }
+                    }
+                    if (onOpenAudienceDisplay != null) {
+                        IconButton(
+                            onClick = onOpenAudienceDisplay,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("wizard_audience_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Cast,
+                                contentDescription = "شاشة العرض الجماهيري"
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = { showUndoDialog = true },
                         enabled = state.hasAnswersToUndo && !state.isBusy,
@@ -171,6 +309,126 @@ fun SessionWizardScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            // Live Timer + Audience Synchronization Controls
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Timer,
+                            contentDescription = null,
+                            tint = if (timerSecondsLeft in 1..5) ErrorCrimson else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "${timerSecondsLeft}ث",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (timerSecondsLeft in 1..5) ErrorCrimson else MaterialTheme.colorScheme.onSurface
+                        )
+                        IconButton(
+                            onClick = { timerRunning = !timerRunning },
+                            modifier = Modifier.testTag("wizard_timer_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (timerRunning) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (timerRunning) "إيقاف المؤقت" else "تشغيل المؤقت"
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                timerRunning = false
+                                timerSecondsLeft = state.defaultTimerSeconds
+                            },
+                            modifier = Modifier.testTag("wizard_timer_reset")
+                        ) {
+                            Icon(Icons.Filled.Replay, contentDescription = "إعادة المؤقت")
+                        }
+                        TextButton(onClick = { timerSecondsLeft += 10 }) {
+                            Text("+10ث")
+                        }
+                    }
+
+                    FilterChip(
+                        selected = showAudienceAnswer,
+                        onClick = { showAudienceAnswer = !showAudienceAnswer },
+                        label = { Text(if (showAudienceAnswer) "إجابة معروضة" else "إخفاء الإجابة") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (showAudienceAnswer) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                }
+            }
+
+            val lanStatus = lanStatusState?.value
+            if (lanStatus != null && lanStatus.isRunning) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = lanStatus.buzzerWinner?.let { "أسرع جرس: ${it.teamName}" }
+                                        ?: "الشبكة نشطة (${lanStatus.connectedClients.size} أجهزة) — الجرس جاهز",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            TextButton(
+                                onClick = { lanManager.resetQuestionRound() },
+                                modifier = Modifier.testTag("wizard_lan_reset_buzzer")
+                            ) {
+                                Text("تصفير الجرس")
+                            }
+                        }
+                        if (lanStatus.teamSubmissions.isNotEmpty()) {
+                            Text(
+                                text = lanStatus.teamSubmissions.values.joinToString(" | ") {
+                                    "${it.teamName}: ${it.answerText}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
                         }
                     }
                 }
@@ -244,6 +502,29 @@ fun SessionWizardScreen(
                             onSetSecondCorrect = viewModel::setSection6SecondCorrect,
                             onSubmit = viewModel::submitSection6,
                             onNext = viewModel::finishSection6
+                        )
+                        7 -> Section7View(
+                            state = state.section7,
+                            isBusy = state.isBusy,
+                            onSelectQuestion = viewModel::selectSection7Question,
+                            onSelectSpeedWinner = viewModel::selectSection7SpeedWinner,
+                            onSubmitTeam = viewModel::submitSection7Team,
+                            onNext = viewModel::finishSection7
+                        )
+                        8 -> Section8View(
+                            state = state.section8,
+                            isBusy = state.isBusy,
+                            onSelectQuestion = viewModel::selectSection8Question,
+                            onSubmitTeam = viewModel::submitSection8Team,
+                            onTransferPoints = viewModel::submitSection8Transfer,
+                            onNext = viewModel::finishSection8
+                        )
+                        9 -> Section9View(
+                            state = state.section9,
+                            isBusy = state.isBusy,
+                            onSelectQuestion = viewModel::selectSection9Question,
+                            onSubmitTeam = viewModel::submitSection9Team,
+                            onFinishDay = { onFinishDay(state.dayId) }
                         )
                         else -> {
                             val secName = state.sections.firstOrNull { it.id == state.currentSection }?.name

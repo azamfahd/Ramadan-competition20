@@ -2,13 +2,17 @@ package com.example.presentation.screens.session
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.domain.model.AppSettings
 import com.example.domain.model.Axis
 import com.example.domain.model.Contestant
 import com.example.domain.model.Day
 import com.example.domain.model.DayStatus
 import com.example.domain.model.Question
+import com.example.domain.model.QuestionAssignment
+import com.example.domain.model.QuestionType
 import com.example.domain.model.Section
 import com.example.domain.model.Team
+import com.example.domain.repository.AuditRepository
 import com.example.domain.usecase.axis.GetAxesUseCase
 import com.example.domain.usecase.contestant.GetContestantsUseCase
 import com.example.domain.usecase.question.GetQuestionsUseCase
@@ -20,17 +24,26 @@ import com.example.domain.usecase.session.SubmitSection3AnswerUseCase
 import com.example.domain.usecase.session.SubmitSection4AnswerUseCase
 import com.example.domain.usecase.session.SubmitSection5BatchUseCase
 import com.example.domain.usecase.session.SubmitSection6ResultUseCase
+import com.example.domain.usecase.session.SubmitSection7ResultUseCase
+import com.example.domain.usecase.session.SubmitSection8QuranResultUseCase
+import com.example.domain.usecase.session.SubmitSection8TransferUseCase
+import com.example.domain.usecase.session.SubmitSection9ResultUseCase
 import com.example.domain.usecase.session.SubmitSessionAnswerUseCase
 import com.example.domain.usecase.session.UndoLastAnswerUseCase
 import com.example.domain.usecase.session.UpdateCurrentSectionUseCase
 import com.example.domain.usecase.session.UpdateSessionAxisUseCase
+import com.example.domain.usecase.settings.GetSettingsUseCase
 import com.example.domain.usecase.team.GetTeamsUseCase
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -53,7 +66,14 @@ class SessionWizardViewModel(
     private val submitSection4: SubmitSection4AnswerUseCase,
     private val submitSection5: SubmitSection5BatchUseCase,
     private val submitSection6: SubmitSection6ResultUseCase,
-    private val undoLastAnswer: UndoLastAnswerUseCase
+    private val undoLastAnswer: UndoLastAnswerUseCase,
+    private val submitSection7: SubmitSection7ResultUseCase? = null,
+    private val submitSection8Quran: SubmitSection8QuranResultUseCase? = null,
+    private val submitSection8Transfer: SubmitSection8TransferUseCase? = null,
+    private val submitSection9: SubmitSection9ResultUseCase? = null,
+    observeDayAssignments: ((Int) -> Flow<List<QuestionAssignment>>)? = null,
+    getSettings: GetSettingsUseCase? = null,
+    private val auditRepository: AuditRepository? = null
 ) : ViewModel() {
 
     private data class LocalControls(
@@ -68,6 +88,11 @@ class SessionWizardViewModel(
         val s6FirstTeamId: Int? = null,
         val s6FirstCorrect: Boolean? = null,
         val s6SecondCorrect: Boolean? = null,
+        val s7QuestionId: Int? = null,
+        val s7SpeedWinnerTeamId: Int? = null,
+        val s8QuestionId: Int? = null,
+        val s8TransferDone: Boolean = false,
+        val s9QuestionId: Int? = null,
         val isBusy: Boolean = false
     )
 
@@ -96,12 +121,22 @@ class SessionWizardViewModel(
         CoreSnapshot(day, sections, teams, contestants, axes)
     }
 
+    private val extraDataFlow = combine(
+        observeDayAssignments?.invoke(dayId) ?: flowOf(emptyList()),
+        getSettings?.invoke() ?: flowOf(AppSettings())
+    ) { assignments, settings ->
+        assignments to settings
+    }
+
     val state: StateFlow<WizardState> = combine(
         coreDataFlow,
         getQuestions(),
         getAnswersForDay(dayId),
+        extraDataFlow,
         localControls
-    ) { core, questions, answers, controls ->
+    ) { core, rawQuestions, answers, extra, controls ->
+        val (assignments, settings) = extra
+        val questions = rawQuestions.filter { !it.isArchived }
         val day = core.day
         val teams = core.teams
         val teamA = teams.getOrNull(0)
@@ -113,15 +148,30 @@ class SessionWizardViewModel(
             core.contestants.filter { it.teamId == t.id }.sortedBy { it.displayNumber }
         }.orEmpty()
 
+        fun prioritized(sectionId: Int, fallbackAll: Boolean = false): List<Question> {
+            val assignedIds = assignments
+                .filter { it.sectionId == sectionId }
+                .sortedBy { if (it.isReserve) 1 else 0 }
+                .map { it.questionId }
+                .toSet()
+            val secQuestions = questions.filter { it.sectionId == sectionId }
+            val pool = if (secQuestions.isNotEmpty() || !fallbackAll) secQuestions else questions
+            return pool.sortedWith(
+                compareBy<Question> { if (it.id in assignedIds) 0 else 1 }
+                    .thenBy { if (it.isUsed) 1 else 0 }
+                    .thenBy { it.id }
+            )
+        }
+
         // -------- Section 1 --------
-        val s1Questions = questions.filter { it.sectionId == 1 }
+        val s1Questions = prioritized(1)
         val axisQuestionCounts = s1Questions
             .mapNotNull { it.axisId }
             .groupingBy { it }
             .eachCount()
         val selectedAxisId = day?.sessionAxisId
         val axisQuestions = if (selectedAxisId != null) {
-            s1Questions.filter { it.axisId == selectedAxisId }.sortedBy { it.id }
+            s1Questions.filter { it.axisId == selectedAxisId }
         } else {
             emptyList()
         }
@@ -165,8 +215,14 @@ class SessionWizardViewModel(
         val currentS2Contestant = controls.s2ContestantId?.let { cid ->
             s2Remaining.firstOrNull { it.id == cid }
         }
+        val s2AssignedIds = assignments.filter { it.sectionId == 2 }.map { it.questionId }.toSet()
         val orderedS2Questions = questions.sortedWith(
-            compareBy<Question> { if (it.sectionId == 2) 0 else 1 }.thenBy { it.sectionId }.thenBy { it.id }
+            compareBy<Question> { if (it.id in s2AssignedIds) 0 else 1 }
+                .thenBy { if (it.sectionId == 2) 0 else 1 }
+                .thenBy { if (it.questionType == QuestionType.QURAN && it.sectionId != 8) 0 else 1 }
+                .thenBy { if (it.questionType == QuestionType.QURAN) 0 else 1 }
+                .thenBy { it.sectionId }
+                .thenBy { it.id }
         )
         val selectedS2Question = controls.s2QuestionId?.let { qid ->
             orderedS2Questions.firstOrNull { it.id == qid }
@@ -187,8 +243,7 @@ class SessionWizardViewModel(
         )
 
         // -------- Section 3 --------
-        val q3 = questions.filter { it.sectionId == 3 }.sortedBy { it.id }
-            .ifEmpty { questions.sortedBy { it.id } }
+        val q3 = prioritized(3, fallbackAll = true)
         val s3Answers = answers.filter { it.sectionId == 3 }
         val s3TeamAAnswered = teamA != null && s3Answers.any { it.teamId == teamA.id }
         val s3TeamBAnswered = teamB != null && s3Answers.any { it.teamId == teamB.id }
@@ -208,8 +263,7 @@ class SessionWizardViewModel(
         )
 
         // -------- Section 4 --------
-        val q4 = questions.filter { it.sectionId == 4 }.sortedBy { it.id }
-            .ifEmpty { questions.sortedBy { it.id } }
+        val q4 = prioritized(4, fallbackAll = true)
         val s4Submitted = answers.any { it.sectionId == 4 }
         val section4State = Section4State(
             questions = q4,
@@ -220,8 +274,7 @@ class SessionWizardViewModel(
         )
 
         // -------- Section 5 --------
-        val q5 = questions.filter { it.sectionId == 5 }.sortedBy { it.id }
-            .ifEmpty { questions.sortedBy { it.id }.take(3) }
+        val q5 = prioritized(5).ifEmpty { questions.sortedBy { it.id }.take(3) }
         val s5Answers = answers.filter { it.sectionId == 5 }
         val s5SavedTeamA = teamA?.let { t ->
             s5Answers.filter { it.teamId == t.id }.associate { it.questionId to it.isCorrect }
@@ -246,8 +299,7 @@ class SessionWizardViewModel(
         )
 
         // -------- Section 6 --------
-        val q6 = questions.filter { it.sectionId == 6 }.sortedBy { it.id }
-            .ifEmpty { questions.sortedBy { it.id } }
+        val q6 = prioritized(6, fallbackAll = true)
         val s6Submitted = answers.count { it.sectionId == 6 } >= 2
         val section6State = Section6State(
             question = q6.firstOrNull(),
@@ -257,6 +309,44 @@ class SessionWizardViewModel(
             firstCorrect = controls.s6FirstCorrect,
             secondCorrect = controls.s6SecondCorrect,
             isSubmitted = s6Submitted
+        )
+
+        // -------- Section 7 (Shared + Speed) --------
+        val q7 = prioritized(7, fallbackAll = true)
+        val s7Answers = answers.filter { it.sectionId == 7 }
+        val section7State = Section7State(
+            questions = q7,
+            selectedQuestion = controls.s7QuestionId?.let { qid -> q7.firstOrNull { it.id == qid } } ?: q7.firstOrNull(),
+            teamA = teamA,
+            teamB = teamB,
+            teamAEvaluated = teamA != null && s7Answers.any { it.teamId == teamA.id },
+            teamBEvaluated = teamB != null && s7Answers.any { it.teamId == teamB.id },
+            speedWinnerTeamId = controls.s7SpeedWinnerTeamId
+        )
+
+        // -------- Section 8 (Quranic Collective + Optional Transfer) --------
+        val q8 = prioritized(8, fallbackAll = true)
+        val s8Answers = answers.filter { it.sectionId == 8 }
+        val section8State = Section8State(
+            questions = q8,
+            selectedQuestion = controls.s8QuestionId?.let { qid -> q8.firstOrNull { it.id == qid } } ?: q8.firstOrNull(),
+            teamA = teamA,
+            teamB = teamB,
+            teamAEvaluated = teamA != null && s8Answers.any { it.teamId == teamA.id },
+            teamBEvaluated = teamB != null && s8Answers.any { it.teamId == teamB.id },
+            transferDone = controls.s8TransferDone
+        )
+
+        // -------- Section 9 (Final Open) --------
+        val q9 = prioritized(9, fallbackAll = true)
+        val s9Answers = answers.filter { it.sectionId == 9 }
+        val section9State = Section9State(
+            questions = q9,
+            selectedQuestion = controls.s9QuestionId?.let { qid -> q9.firstOrNull { it.id == qid } } ?: q9.firstOrNull(),
+            teamA = teamA,
+            teamB = teamB,
+            teamAEvaluated = teamA != null && s9Answers.any { it.teamId == teamA.id },
+            teamBEvaluated = teamB != null && s9Answers.any { it.teamId == teamB.id }
         )
 
         WizardState(
@@ -271,11 +361,16 @@ class SessionWizardViewModel(
             section4 = section4State,
             section5 = section5State,
             section6 = section6State,
+            section7 = section7State,
+            section8 = section8State,
+            section9 = section9State,
             hasAnswersToUndo = answers.isNotEmpty(),
             isLoading = day == null,
-            isBusy = controls.isBusy
+            isBusy = controls.isBusy,
+            defaultTimerSeconds = settings.defaultTimerSeconds.coerceIn(5, 300),
+            soundEnabled = settings.soundEnabled
         )
-    }.stateIn(
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = WizardState(dayId = dayId)
@@ -513,6 +608,124 @@ class SessionWizardViewModel(
 
     fun finishSection6() = advanceToSection(7)
 
+    // ============ Section 7 (Shared + Speed) ============
+    fun selectSection7Question(question: Question) {
+        localControls.update { it.copy(s7QuestionId = question.id) }
+    }
+
+    fun selectSection7SpeedWinner(teamId: Int?) {
+        localControls.update { it.copy(s7SpeedWinnerTeamId = teamId) }
+    }
+
+    fun submitSection7Team(teamId: Int, isCorrect: Boolean, pointsAwarded: Int) {
+        val question = state.value.section7.selectedQuestion ?: state.value.section7.questions.firstOrNull()
+        val useCase = submitSection7 ?: return
+        if (question == null) {
+            _events.trySend(WizardEvent.Error("لا يوجد سؤال محدد للفقرة 7"))
+            return
+        }
+        viewModelScope.launch {
+            localControls.update { it.copy(isBusy = true) }
+            val reason = if (state.value.section7.speedWinnerTeamId == teamId && isCorrect) {
+                "الفقرة 7: مشترك + أفضلية السرعة"
+            } else {
+                "الفقرة 7: السؤال المشترك"
+            }
+            useCase(dayId, question.id, teamId, isCorrect, pointsAwarded, reason)
+                .onSuccess {
+                    auditRepository?.log(
+                        operation = "SECTION_7_SUBMIT",
+                        entityType = "day",
+                        entityId = dayId.toString(),
+                        details = "تقييم فريق $teamId في الفقرة 7 ($pointsAwarded نقطة)"
+                    )
+                }
+                .onFailure { e -> _events.send(WizardEvent.Error(e.message ?: "تعذر حفظ تقييم الفقرة 7")) }
+            localControls.update { it.copy(isBusy = false) }
+        }
+    }
+
+    fun finishSection7() = advanceToSection(8)
+
+    // ============ Section 8 (Quranic Collective + Optional Transfer) ============
+    fun selectSection8Question(question: Question) {
+        localControls.update { it.copy(s8QuestionId = question.id) }
+    }
+
+    fun submitSection8Team(teamId: Int, isCorrect: Boolean, pointsAwarded: Int) {
+        val question = state.value.section8.selectedQuestion ?: state.value.section8.questions.firstOrNull()
+        val useCase = submitSection8Quran ?: return
+        if (question == null) {
+            _events.trySend(WizardEvent.Error("لا يوجد سؤال قرآني محدد"))
+            return
+        }
+        viewModelScope.launch {
+            localControls.update { it.copy(isBusy = true) }
+            useCase(dayId, question.id, teamId, isCorrect, pointsAwarded)
+                .onSuccess {
+                    auditRepository?.log(
+                        operation = "SECTION_8_QURAN_SUBMIT",
+                        entityType = "day",
+                        entityId = dayId.toString(),
+                        details = "تقييم فريق $teamId في الفقرة القرآنية ($pointsAwarded نقطة)"
+                    )
+                }
+                .onFailure { e -> _events.send(WizardEvent.Error(e.message ?: "تعذر حفظ تقييم الفقرة القرآنية")) }
+            localControls.update { it.copy(isBusy = false) }
+        }
+    }
+
+    fun submitSection8Transfer(fromTeamId: Int, toTeamId: Int, points: Int, reason: String) {
+        val useCase = submitSection8Transfer ?: return
+        viewModelScope.launch {
+            localControls.update { it.copy(isBusy = true) }
+            useCase(dayId, fromTeamId, toTeamId, points, reason.ifBlank { "تحويل نقاط الفقرة 8" })
+                .onSuccess {
+                    localControls.update { it.copy(s8TransferDone = true) }
+                    auditRepository?.log(
+                        operation = "SECTION_8_TRANSFER",
+                        entityType = "day",
+                        entityId = dayId.toString(),
+                        details = "تحويل $points نقطة من $fromTeamId إلى $toTeamId"
+                    )
+                    _events.send(WizardEvent.Info("تم تحويل $points نقطة بنجاح"))
+                }
+                .onFailure { e -> _events.send(WizardEvent.Error(e.message ?: "تعذر تحويل النقاط")) }
+            localControls.update { it.copy(isBusy = false) }
+        }
+    }
+
+    fun finishSection8() = advanceToSection(9)
+
+    // ============ Section 9 (Final Open) ============
+    fun selectSection9Question(question: Question) {
+        localControls.update { it.copy(s9QuestionId = question.id) }
+    }
+
+    fun submitSection9Team(teamId: Int, isCorrect: Boolean, pointsAwarded: Int, notes: String) {
+        val question = state.value.section9.selectedQuestion ?: state.value.section9.questions.firstOrNull()
+        val useCase = submitSection9 ?: return
+        if (question == null) {
+            _events.trySend(WizardEvent.Error("لا يوجد سؤال ختامي محدد"))
+            return
+        }
+        viewModelScope.launch {
+            localControls.update { it.copy(isBusy = true) }
+            val reason = if (notes.isBlank()) "الفقرة 9 الختامية" else "الفقرة 9: $notes"
+            useCase(dayId, question.id, teamId, isCorrect, pointsAwarded, reason)
+                .onSuccess {
+                    auditRepository?.log(
+                        operation = "SECTION_9_SUBMIT",
+                        entityType = "day",
+                        entityId = dayId.toString(),
+                        details = "تقييم فريق $teamId في الفقرة الختامية ($pointsAwarded نقطة)"
+                    )
+                }
+                .onFailure { e -> _events.send(WizardEvent.Error(e.message ?: "تعذر حفظ التقييم الختامي")) }
+            localControls.update { it.copy(isBusy = false) }
+        }
+    }
+
     // ============ Undo ============
     fun undoLast() {
         viewModelScope.launch {
@@ -534,6 +747,12 @@ class SessionWizardViewModel(
                     if (undoneSectionId != state.value.currentSection) {
                         updateCurrentSection(dayId, undoneSectionId)
                     }
+                    auditRepository?.log(
+                        operation = "UNDO_ANSWER",
+                        entityType = "day",
+                        entityId = dayId.toString(),
+                        details = "التراجع عن آخر إجابة في الفقرة $undoneSectionId"
+                    )
                     _events.send(WizardEvent.Info("تم التراجع عن آخر إجابة"))
                 }
                 .onFailure { e ->

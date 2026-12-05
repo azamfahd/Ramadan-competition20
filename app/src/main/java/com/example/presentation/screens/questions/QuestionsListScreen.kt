@@ -12,26 +12,35 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -53,23 +62,28 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.di.appViewModel
 import com.example.domain.model.Question
+import com.example.domain.model.QuestionType
 import com.example.presentation.common.components.AppTopBar
 import com.example.presentation.common.components.ConfirmDialog
 import com.example.presentation.common.components.EmptyState
 import com.example.presentation.common.components.LoadingIndicator
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuestionsListScreen(
     onBackClick: (() -> Unit)? = null,
     onAddClick: () -> Unit,
     onEditClick: (Int) -> Unit,
     onImportClick: () -> Unit,
+    onPlannerClick: (() -> Unit)? = null,
     viewModel: QuestionsListViewModel = appViewModel {
         QuestionsListViewModel(
             getQuestions = it.useCases.getQuestions,
             getSections = it.useCases.getSections,
             getAxes = it.useCases.getAxes,
-            deleteQuestion = it.useCases.deleteQuestion
+            deleteQuestion = it.useCases.deleteQuestion,
+            questionRepository = it.repositories.questionRepository,
+            auditRepository = it.repositories.auditRepository
         )
     }
 ) {
@@ -82,6 +96,7 @@ fun QuestionsListScreen(
             when (event) {
                 is QuestionsListEvent.Error -> snackbarHostState.showSnackbar(event.message)
                 is QuestionsListEvent.Deleted -> snackbarHostState.showSnackbar("تم حذف السؤال")
+                is QuestionsListEvent.Info -> snackbarHostState.showSnackbar(event.message)
             }
         }
     }
@@ -92,6 +107,19 @@ fun QuestionsListScreen(
                 title = "بنك الأسئلة (${state.filteredQuestions.size})",
                 onBack = onBackClick,
                 actions = {
+                    if (onPlannerClick != null) {
+                        IconButton(
+                            onClick = onPlannerClick,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("open_planner_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CalendarMonth,
+                                contentDescription = "مخطط الأيام"
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onImportClick,
                         modifier = Modifier
@@ -100,7 +128,7 @@ fun QuestionsListScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.UploadFile,
-                            contentDescription = "استيراد أسئلة CSV أو JSON"
+                            contentDescription = "استيراد ذكي للأسئلة"
                         )
                     }
                 }
@@ -134,9 +162,9 @@ fun QuestionsListScreen(
                     onValueChange = viewModel::setQuery,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
                         .testTag("questions_search_input"),
-                    placeholder = { Text("بحث في نص السؤال أو الإجابة...") },
+                    placeholder = { Text("بحث في النص، الإجابة، التصنيف أو السورة...") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     trailingIcon = {
                         if (state.searchQuery.isNotEmpty()) {
@@ -151,30 +179,108 @@ fun QuestionsListScreen(
                     singleLine = true
                 )
 
+                // Dropdown Filters: Section & Question Type + Archive Toggle
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilterChip(
-                        selected = state.selectedSectionId == null,
-                        onClick = { viewModel.setSection(null) },
-                        label = { Text("الكل") },
-                        modifier = Modifier.testTag("filter_section_all")
-                    )
-                    state.sections.forEach { sec ->
-                        FilterChip(
-                            selected = state.selectedSectionId == sec.id,
-                            onClick = { viewModel.setSection(sec.id) },
-                            label = { Text("${sec.id}. ${sec.name}") },
-                            modifier = Modifier.testTag("filter_section_${sec.id}")
+                    var sectionMenuExpanded by remember { mutableStateOf(false) }
+                    val secLabel = state.selectedSectionId?.let { id ->
+                        val name = state.sections.firstOrNull { it.id == id }?.name ?: "فقرة $id"
+                        "$id. $name"
+                    } ?: "كل الفقرات"
+                    ExposedDropdownMenuBox(
+                        expanded = sectionMenuExpanded,
+                        onExpandedChange = { sectionMenuExpanded = !sectionMenuExpanded },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        OutlinedTextField(
+                            value = secLabel,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("الفقرة") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = sectionMenuExpanded) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                .testTag("filter_section_dropdown")
                         )
+                        ExposedDropdownMenu(
+                            expanded = sectionMenuExpanded,
+                            onDismissRequest = { sectionMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("الكل") },
+                                onClick = {
+                                    viewModel.setSection(null)
+                                    sectionMenuExpanded = false
+                                }
+                            )
+                            state.sections.forEach { sec ->
+                                DropdownMenuItem(
+                                    text = { Text("${sec.id}. ${sec.name}") },
+                                    onClick = {
+                                        viewModel.setSection(sec.id)
+                                        sectionMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
                     }
+
+                    var typeMenuExpanded by remember { mutableStateOf(false) }
+                    ExposedDropdownMenuBox(
+                        expanded = typeMenuExpanded,
+                        onExpandedChange = { typeMenuExpanded = !typeMenuExpanded },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        OutlinedTextField(
+                            value = state.selectedType?.labelAr ?: "كل الأنواع",
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("النوع") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = typeMenuExpanded) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                .testTag("filter_type_dropdown")
+                        )
+                        ExposedDropdownMenu(
+                            expanded = typeMenuExpanded,
+                            onDismissRequest = { typeMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("كل الأنواع") },
+                                onClick = {
+                                    viewModel.setType(null)
+                                    typeMenuExpanded = false
+                                }
+                            )
+                            QuestionType.entries.forEach { qType ->
+                                DropdownMenuItem(
+                                    text = { Text(qType.labelAr) },
+                                    onClick = {
+                                        viewModel.setType(qType)
+                                        typeMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    FilterChip(
+                        selected = state.showArchived,
+                        onClick = viewModel::toggleShowArchived,
+                        label = { Text("مؤرشف") }
+                    )
                 }
 
-                // المحاور تظهر فقط للفقرة الأولى (الجماعية)
+                // المحاور تظهر فقط عند اختيار الفقرة الأولى
                 if (state.selectedSectionId == 1 && state.axes.isNotEmpty()) {
                     Row(
                         modifier = Modifier
@@ -207,7 +313,7 @@ fun QuestionsListScreen(
                     state.filteredQuestions.isEmpty() -> EmptyState(
                         icon = Icons.Filled.Quiz,
                         title = "لا توجد أسئلة مطابقة",
-                        subtitle = "أضف سؤالاً جديداً أو استورد الأسئلة من ملف CSV أو JSON"
+                        subtitle = "أضف سؤالاً جديداً أو استخدم الاستيراد الذكي (CSV / JSON / Excel / نص)"
                     )
                     else -> LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -230,6 +336,7 @@ fun QuestionsListScreen(
                                     null
                                 },
                                 onClick = { onEditClick(q.id) },
+                                onToggleArchive = { viewModel.toggleArchive(q) },
                                 onDelete = { pendingDelete = q }
                             )
                         }
@@ -242,7 +349,11 @@ fun QuestionsListScreen(
     pendingDelete?.let { q ->
         ConfirmDialog(
             title = "حذف سؤال",
-            message = "هل تريد حذف هذا السؤال؟ لا يمكن التراجع عن الحذف.",
+            message = if (q.isUsed) {
+                "هذا السؤال مُستخدم مسبقاً. هل تريد حذفه نهائياً أم يفضل أرشفته؟"
+            } else {
+                "هل تريد حذف هذا السؤال؟ لا يمكن التراجع عن الحذف."
+            },
             confirmText = "حذف",
             isDestructive = true,
             onConfirm = {
@@ -260,12 +371,19 @@ private fun QuestionRowCard(
     sectionName: String,
     axisName: String?,
     onClick: () -> Unit,
+    onToggleArchive: () -> Unit,
     onDelete: () -> Unit
 ) {
     Card(
         onClick = onClick,
         shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(
+            containerColor = if (question.isArchived) {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        ),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
@@ -277,23 +395,57 @@ private fun QuestionRowCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.primaryContainer
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
                 ) {
-                    val subtitle = buildString {
-                        append("${question.sectionId}. $sectionName")
-                        if (!axisName.isNullOrBlank()) append(" • $axisName")
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        val subtitle = buildString {
+                            append("${question.sectionId}. $sectionName")
+                            if (!axisName.isNullOrBlank()) append(" • $axisName")
+                        }
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
                     }
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        val typeLabel = if (question.questionType == QuestionType.QURAN) {
+                            if (question.sectionId == 8) "قرآني (جماعي)" else "قرآني (فردي)"
+                        } else {
+                            question.questionType.labelAr
+                        }
+                        Text(
+                            text = typeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                    }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onToggleArchive,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = if (question.isArchived) Icons.Filled.Unarchive else Icons.Filled.Archive,
+                            contentDescription = if (question.isArchived) "استعادة" else "أرشفة",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                     IconButton(
                         onClick = onClick,
                         modifier = Modifier
@@ -328,6 +480,25 @@ private fun QuestionRowCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+            if (question.options.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "الاختيارات: ${question.options.joinToString(" | ")}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (!question.surahName.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "سورة ${question.surahName}" +
+                        if (!question.ayahNumber.isNullOrBlank()) " • آية ${question.ayahNumber}" else "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = "الإجابة: ${question.answer}",
@@ -336,9 +507,10 @@ private fun QuestionRowCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "${question.points} نقطة • الصعوبة: ${difficultyLabel(question.difficulty)}",
+                text = "${question.category} • ${question.points} نقطة • ${difficultyLabel(question.difficulty)}" +
+                    if (question.isUsed) " • مستخدم" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

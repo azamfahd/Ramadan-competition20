@@ -22,9 +22,6 @@ import com.example.domain.usecase.question.UpdateQuestionUseCase
 import com.example.domain.usecase.score.GetContestantTotalUseCase
 import com.example.domain.usecase.score.GetLeaderboardUseCase
 import com.example.domain.usecase.score.GetTeamTotalUseCase
-import com.example.domain.usecase.settings.GetSettingsUseCase
-import com.example.domain.usecase.settings.ResetSessionDataUseCase
-import com.example.domain.usecase.settings.UpdateSettingsUseCase
 import com.example.domain.usecase.session.FinishDayUseCase
 import com.example.domain.usecase.session.GetAnswersForDayUseCase
 import com.example.domain.usecase.session.GetDayUseCase
@@ -36,11 +33,18 @@ import com.example.domain.usecase.session.SubmitSection3AnswerUseCase
 import com.example.domain.usecase.session.SubmitSection4AnswerUseCase
 import com.example.domain.usecase.session.SubmitSection5BatchUseCase
 import com.example.domain.usecase.session.SubmitSection6ResultUseCase
+import com.example.domain.usecase.session.SubmitSection7ResultUseCase
+import com.example.domain.usecase.session.SubmitSection8QuranResultUseCase
+import com.example.domain.usecase.session.SubmitSection8TransferUseCase
+import com.example.domain.usecase.session.SubmitSection9ResultUseCase
 import com.example.domain.usecase.session.SubmitSessionAnswerUseCase
 import com.example.domain.usecase.session.UndoLastActionUseCase
 import com.example.domain.usecase.session.UndoLastAnswerUseCase
 import com.example.domain.usecase.session.UpdateCurrentSectionUseCase
 import com.example.domain.usecase.session.UpdateSessionAxisUseCase
+import com.example.domain.usecase.settings.GetSettingsUseCase
+import com.example.domain.usecase.settings.ResetSessionDataUseCase
+import com.example.domain.usecase.settings.UpdateSettingsUseCase
 import com.example.domain.usecase.team.GetTeamUseCase
 import com.example.domain.usecase.team.GetTeamsUseCase
 import com.example.domain.usecase.team.UpdateTeamUseCase
@@ -80,6 +84,10 @@ class UseCaseModule(repos: RepositoryModule) {
     val submitSection4 = SubmitSection4AnswerUseCase(repos.sessionRepository)
     val submitSection5 = SubmitSection5BatchUseCase(repos.sessionRepository)
     val submitSection6 = SubmitSection6ResultUseCase(repos.sessionRepository)
+    val submitSection7 = SubmitSection7ResultUseCase(repos.sessionRepository)
+    val submitSection8Quran = SubmitSection8QuranResultUseCase(repos.sessionRepository)
+    val submitSection8Transfer = SubmitSection8TransferUseCase(repos.sessionRepository)
+    val submitSection9 = SubmitSection9ResultUseCase(repos.sessionRepository)
     val undoLastAnswer = UndoLastAnswerUseCase(repos.sessionRepository)
     val undoLastAction = UndoLastActionUseCase(repos.scoreRepository, repos.scoreEngine)
     val getAnswersForDay = GetAnswersForDayUseCase(repos.sessionRepository)
@@ -90,9 +98,9 @@ class UseCaseModule(repos: RepositoryModule) {
     val getRankedLeaderboard = GetRankedLeaderboardUseCase(repos.leaderboardRepository)
     val getDayReport = GetDayReportUseCase(repos.leaderboardRepository)
 
-    val exportReport = ExportReportUseCase(repos.exportRepository)
-    val backupDatabase = BackupDatabaseUseCase(repos.backupRepository)
-    val restoreDatabase = RestoreDatabaseUseCase(repos.backupRepository)
+    val exportReport by lazy { ExportReportUseCase(repos.exportRepository) }
+    val backupDatabase by lazy { BackupDatabaseUseCase(repos.backupRepository) }
+    val restoreDatabase by lazy { RestoreDatabaseUseCase(repos.backupRepository) }
 
     val getSettings = GetSettingsUseCase(repos.settingsRepository)
     val updateSettings = UpdateSettingsUseCase(repos.settingsRepository)

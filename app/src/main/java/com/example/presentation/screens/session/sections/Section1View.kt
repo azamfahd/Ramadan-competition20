@@ -267,6 +267,10 @@ private fun TeamAnswerPanel(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary
             )
+            QuestionExtrasBanner(
+                question = question,
+                modifier = Modifier.padding(top = 8.dp)
+            )
         }
     }
 

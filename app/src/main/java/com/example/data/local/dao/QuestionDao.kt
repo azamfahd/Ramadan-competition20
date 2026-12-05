@@ -11,10 +11,13 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface QuestionDao {
-    @Query("SELECT * FROM questions ORDER BY section_id ASC, id DESC")
+    @Query("SELECT * FROM questions WHERE is_archived = 0 ORDER BY section_id ASC, id DESC")
     fun observeAll(): Flow<List<QuestionEntity>>
 
-    @Query("SELECT * FROM questions WHERE section_id = :sectionId ORDER BY id DESC")
+    @Query("SELECT * FROM questions ORDER BY section_id ASC, id DESC")
+    fun observeAllIncludingArchived(): Flow<List<QuestionEntity>>
+
+    @Query("SELECT * FROM questions WHERE section_id = :sectionId AND is_archived = 0 ORDER BY id DESC")
     fun observeBySection(sectionId: Int): Flow<List<QuestionEntity>>
 
     @Query("SELECT * FROM questions WHERE id = :id")
@@ -22,6 +25,9 @@ interface QuestionDao {
 
     @Query("SELECT * FROM questions WHERE id = :id")
     suspend fun getById(id: Int): QuestionEntity?
+
+    @Query("SELECT text FROM questions")
+    suspend fun getAllTexts(): List<String>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: QuestionEntity): Long
@@ -38,10 +44,13 @@ interface QuestionDao {
     @Query("DELETE FROM questions WHERE id = :id")
     suspend fun deleteById(id: Int)
 
-    @Query("SELECT COUNT(*) FROM questions WHERE section_id = :sectionId")
+    @Query("UPDATE questions SET is_archived = :archived WHERE id = :id")
+    suspend fun setArchived(id: Int, archived: Boolean)
+
+    @Query("SELECT COUNT(*) FROM questions WHERE section_id = :sectionId AND is_archived = 0")
     suspend fun countBySection(sectionId: Int): Int
 
-    @Query("SELECT COUNT(*) FROM questions")
+    @Query("SELECT COUNT(*) FROM questions WHERE is_archived = 0")
     suspend fun countAll(): Int
 
     @Query("UPDATE questions SET is_used = :used WHERE id = :id")

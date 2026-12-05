@@ -165,6 +165,12 @@ fun Section4View(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                if (selected) {
+                                    QuestionExtrasBanner(
+                                        question = q,
+                                        modifier = Modifier.padding(top = 6.dp)
+                                    )
+                                }
                             }
                         }
                     }

@@ -1,17 +1,19 @@
 package com.example.data.io
 
+import com.example.domain.model.QuestionCategories
 import com.example.domain.model.QuestionImport
+import com.example.domain.model.QuestionType
 
 /**
- * محلل CSV متوافق مع RFC 4180 (يدعم الاقتباس واستخدام الفواصل داخله).
- * الأعمدة المطلوبة:
- *   section_id, axis, text, correct_answer, [difficulty], [points]
+ * محلل CSV متوافق مع RFC 4180 ويدعم الأعمدة الذكية الإضافية (الاختيارات، السورة، الحرف، التصنيف، اليوم).
  */
 class CsvQuestionParser : QuestionParser {
 
     override val supportedExtensions: List<String> = listOf("csv")
 
-    override fun parse(content: String): ParseResult {
+    override fun parse(content: String): ParseResult = parseWithOptions(content, smartClassify = true)
+
+    fun parseWithOptions(content: String, smartClassify: Boolean = true): ParseResult {
         val valid = mutableListOf<ParsedQuestion>()
         val errors = mutableListOf<ParseError>()
 
@@ -25,20 +27,33 @@ class CsvQuestionParser : QuestionParser {
         }
 
         val headers = parseCsvLine(lines[0]).map { it.trim().lowercase() }
-        val idxSection = headers.indexOfFirst { it == "section_id" || it == "section" }
+        val idxSection = headers.indexOfFirst { it == "section_id" || it == "section" || it == "الفقرة" }
         val idxAxis = headers.indexOfFirst { it == "axis" || it == "المحور" }
         val idxText = headers.indexOfFirst { it == "text" || it == "question" || it == "السؤال" }
         val idxAnswer = headers.indexOfFirst {
-            it == "correct_answer" || it == "correctanswer" || it == "answer" || it == "الإجابة"
+            it == "correct_answer" || it == "correctanswer" || it == "answer" || it == "الإجابة" || it == "الاجابة"
         }
         val idxDifficulty = headers.indexOfFirst { it == "difficulty" || it == "الصعوبة" }
         val idxPoints = headers.indexOfFirst { it == "points" || it == "النقاط" }
+        val idxType = headers.indexOfFirst { it == "type" || it == "question_type" || it == "النوع" }
+        val idxCategory = headers.indexOfFirst { it == "category" || it == "التصنيف" }
+        val idxOpt1 = headers.indexOfFirst { it == "option1" || it == "opt1" || it == "اختيار1" }
+        val idxOpt2 = headers.indexOfFirst { it == "option2" || it == "opt2" || it == "اختيار2" }
+        val idxOpt3 = headers.indexOfFirst { it == "option3" || it == "opt3" || it == "اختيار3" }
+        val idxOpt4 = headers.indexOfFirst { it == "option4" || it == "opt4" || it == "اختيار4" }
+        val idxCorrectOpt = headers.indexOfFirst { it == "correct_option" || it == "correctoption" }
+        val idxSurah = headers.indexOfFirst { it == "surah" || it == "surah_name" || it == "السورة" }
+        val idxAyah = headers.indexOfFirst { it == "ayah" || it == "ayah_number" || it == "الآية" }
+        val idxLetter = headers.indexOfFirst { it == "required_letter" || it == "letter" || it == "الحرف" }
+        val idxDay = headers.indexOfFirst { it == "day_id" || it == "day" || it == "اليوم" }
+        val idxExplanation = headers.indexOfFirst { it == "explanation" || it == "الشرح" }
+        val idxRef = headers.indexOfFirst { it == "reference" || it == "source_reference" || it == "المصدر" }
 
-        if (idxSection == -1 || idxText == -1 || idxAnswer == -1) {
+        if (idxText == -1 || (idxAnswer == -1 && idxOpt1 == -1)) {
             return ParseResult(
                 valid = emptyList(),
                 errors = listOf(
-                    ParseError(1, "الترويسة يجب أن تحتوي على: section_id, text, correct_answer")
+                    ParseError(1, "الترويسة يجب أن تحتوي على: text, correct_answer (ويمكن إضافة section_id, option1..4, surah)")
                 )
             )
         }
@@ -53,34 +68,63 @@ class CsvQuestionParser : QuestionParser {
                 fun col(idx: Int): String? =
                     if (idx in cols.indices) cols[idx].trim().ifEmpty { null } else null
 
-                val sectionIdStr = col(idxSection)
-                    ?: throw IllegalArgumentException("section_id مفقود")
-                val sectionId = sectionIdStr.toIntOrNull()
-                    ?: throw IllegalArgumentException("section_id ليس رقماً: $sectionIdStr")
-                if (sectionId !in 1..9) {
-                    throw IllegalArgumentException("section_id خارج النطاق 1..9: $sectionId")
+                val sectionId = if (idxSection != -1) {
+                    val sectionIdStr = col(idxSection)
+                        ?: throw IllegalArgumentException("section_id مفقود")
+                    val parsedSec = sectionIdStr.toIntOrNull()
+                        ?: throw IllegalArgumentException("section_id ليس رقماً: $sectionIdStr")
+                    if (parsedSec !in 1..9) {
+                        throw IllegalArgumentException("section_id خارج النطاق 1..9: $parsedSec")
+                    }
+                    parsedSec
+                } else {
+                    0
                 }
 
                 val text = col(idxText)
                     ?: throw IllegalArgumentException("نص السؤال مفقود")
-                val answer = col(idxAnswer)
-                    ?: throw IllegalArgumentException("الإجابة الصحيحة مفقودة")
+                val options = listOfNotNull(col(idxOpt1), col(idxOpt2), col(idxOpt3), col(idxOpt4))
+                val correctOpt1Based = col(idxCorrectOpt)?.toIntOrNull()
+                val answer = col(idxAnswer) ?: run {
+                    if (correctOpt1Based != null && (correctOpt1Based - 1) in options.indices) {
+                        options[correctOpt1Based - 1]
+                    } else {
+                        throw IllegalArgumentException("الإجابة الصحيحة مفقودة")
+                    }
+                }
 
                 val difficulty = col(idxDifficulty)?.toIntOrNull() ?: 1
-                val points = col(idxPoints)?.toIntOrNull() ?: defaultPointsFor(sectionId)
                 val axisName = if (sectionId == 1) col(idxAxis) else null
+                val explicitPoints = col(idxPoints)?.toIntOrNull()
 
-                valid += ParsedQuestion(
-                    rowNumber = rowNumber,
-                    data = QuestionImport(
-                        sectionId = sectionId,
-                        axisName = axisName,
-                        text = text,
-                        correctAnswer = answer,
-                        difficulty = difficulty.coerceIn(1, 3),
-                        points = points.coerceAtLeast(1)
-                    )
+                val base = QuestionImport(
+                    sectionId = sectionId,
+                    axisName = axisName,
+                    text = text,
+                    correctAnswer = answer,
+                    difficulty = difficulty.coerceIn(1, 3),
+                    points = (explicitPoints ?: defaultPointsFor(sectionId)).coerceAtLeast(1),
+                    questionType = SmartQuestionClassifier.parseQuestionType(col(idxType)) ?: QuestionType.DIRECT,
+                    category = col(idxCategory) ?: QuestionCategories.defaults.first(),
+                    options = options,
+                    correctOptionIndex = correctOpt1Based?.let { (it - 1).coerceIn(0, (options.size - 1).coerceAtLeast(0)) },
+                    requiredLetter = col(idxLetter),
+                    surahName = col(idxSurah),
+                    ayahNumber = col(idxAyah),
+                    explanation = col(idxExplanation),
+                    sourceReference = col(idxRef),
+                    targetDayId = col(idxDay)?.toIntOrNull()?.takeIf { it in 1..30 }
                 )
+
+                val enriched = SmartQuestionClassifier.enrich(
+                    raw = base,
+                    allowInferSection = (idxSection == -1),
+                    smartClassify = smartClassify
+                ).let { q ->
+                    if (explicitPoints == null) q.copy(points = defaultPointsFor(q.sectionId)) else q
+                }
+
+                valid += ParsedQuestion(rowNumber = rowNumber, data = enriched)
             } catch (e: Exception) {
                 errors += ParseError(rowNumber, e.message ?: "خطأ غير معروف")
             }
@@ -97,6 +141,7 @@ class CsvQuestionParser : QuestionParser {
         5 -> 1
         6 -> 5
         7 -> 2
+        8 -> 3
         9 -> 10
         else -> 1
     }

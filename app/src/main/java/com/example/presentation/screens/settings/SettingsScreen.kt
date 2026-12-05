@@ -17,9 +17,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -28,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -56,6 +60,8 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onBackupClick: () -> Unit = {},
     onExportClick: () -> Unit = {},
+    onAuditLogClick: () -> Unit = {},
+    onAnalyticsClick: () -> Unit = {},
     viewModel: SettingsViewModel = appViewModel {
         SettingsViewModel(
             getSettings = it.useCases.getSettings,
@@ -67,6 +73,10 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var showResetDialog by remember { mutableStateOf(false) }
+
+    var compName by remember(settings.competitionName) { mutableStateOf(settings.competitionName) }
+    var organizerName by remember(settings.organizerName) { mutableStateOf(settings.organizerName) }
+    var hijriYear by remember(settings.hijriYear) { mutableStateOf(settings.hijriYear) }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -94,6 +104,58 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Competition Metadata Card
+                item {
+                    Card(
+                        shape = MaterialTheme.shapes.medium,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("بيانات المسابقة والتنظيم", style = MaterialTheme.typography.titleMedium)
+                            OutlinedTextField(
+                                value = compName,
+                                onValueChange = { compName = it },
+                                label = { Text("اسم المسابقة") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = organizerName,
+                                    onValueChange = { organizerName = it },
+                                    label = { Text("اسم المنظم / المقدم") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1.6f)
+                                )
+                                OutlinedTextField(
+                                    value = hijriYear,
+                                    onValueChange = { hijriYear = it },
+                                    label = { Text("السنة الهجرية") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Button(
+                                onClick = { viewModel.setCompetitionMetadata(compName, organizerName, hijriYear) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("settings_save_metadata_button")
+                            ) {
+                                Text("حفظ بيانات المسابقة")
+                            }
+                        }
+                    }
+                }
+
                 item {
                     Card(
                         shape = MaterialTheme.shapes.medium,
@@ -233,13 +295,43 @@ fun SettingsScreen(
                             ListItem(
                                 leadingContent = {
                                     Icon(
+                                        Icons.Filled.BarChart,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                headlineContent = { Text("الإحصائيات والتحليلات") },
+                                supportingContent = { Text("رسوم بيانية لتقدم الفرق والفقرات ودقة المتسابقين") },
+                                modifier = Modifier
+                                    .clickable(onClick = onAnalyticsClick)
+                                    .testTag("settings_analytics_item")
+                            )
+                            HorizontalDivider()
+                            ListItem(
+                                leadingContent = {
+                                    Icon(
+                                        Icons.Filled.History,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                headlineContent = { Text("سجل التدقيق والعمليات") },
+                                supportingContent = { Text("متابعة جميع عمليات الاستيراد والتعديلات والتقييم") },
+                                modifier = Modifier
+                                    .clickable(onClick = onAuditLogClick)
+                                    .testTag("settings_audit_item")
+                            )
+                            HorizontalDivider()
+                            ListItem(
+                                leadingContent = {
+                                    Icon(
                                         Icons.Filled.Download,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                 },
                                 headlineContent = { Text("تصدير التقارير") },
-                                supportingContent = { Text("إنشاء ومشاركة تقارير PDF أو Excel (.xlsx)") },
+                                supportingContent = { Text("إنشاء ومشاركة تقارير PDF أو Excel أو CSV أو JSON") },
                                 modifier = Modifier
                                     .clickable(onClick = onExportClick)
                                     .testTag("settings_export_item")
@@ -288,7 +380,7 @@ fun SettingsScreen(
                 item {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "المسابقة الرمضانية • الإصدار 1.0.0",
+                        text = "${settings.competitionName} (${settings.hijriYear}) • إعداد: ${settings.organizerName}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.fillMaxWidth()

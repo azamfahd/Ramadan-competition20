@@ -7,9 +7,10 @@ enum class SectionType(val labelAr: String) {
     SPECIAL("الفقرة الخاصة"),
     TRUE_FALSE("صح أم خطأ"),
     ORDERING("فقرة الترتيب"),
-    SPEED("فقرة السرعة"),
-    TRANSFER("تحويل النقاط"),
-    FINAL("الفقرة الختامية");
+    SPEED("السؤال المشترك والسرعة"),
+    QURAN_COLLECTIVE("الفقرة القرآنية"),
+    TRANSFER("الفقرة القرآنية والتحويل"),
+    FINAL("الفقرة الختامية المفتوحة");
 
     companion object {
         fun fromDb(value: String): SectionType =

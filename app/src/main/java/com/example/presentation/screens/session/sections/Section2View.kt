@@ -15,22 +15,30 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.Contestant
 import com.example.domain.model.Question
+import com.example.domain.model.QuestionType
 import com.example.presentation.screens.session.S2Step
 import com.example.presentation.screens.session.Section2State
 import com.example.presentation.theme.ErrorCrimson
@@ -129,23 +137,53 @@ fun Section2View(
 
             S2Step.PICK_QUESTION -> {
                 val contestant = state.currentContestant ?: return@Column
+                var filterMode by remember { mutableIntStateOf(0) } // 0: الكل, 1: فردية (ف2), 2: قرآني فردي
+                val displayedQuestions = when (filterMode) {
+                    1 -> state.availableQuestions.filter { it.sectionId == 2 }
+                    2 -> state.availableQuestions.filter { it.questionType == QuestionType.QURAN }
+                    else -> state.availableQuestions
+                }
+
                 Text(
                     text = "المتسابق: ${contestant.displayNumber}. ${contestant.name}",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                Text("اختر سؤالاً:", style = MaterialTheme.typography.bodyMedium)
-                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = filterMode == 0,
+                        onClick = { filterMode = 0 },
+                        label = { Text("الكل") },
+                        modifier = Modifier.testTag("s2_filter_all")
+                    )
+                    FilterChip(
+                        selected = filterMode == 1,
+                        onClick = { filterMode = 1 },
+                        label = { Text("الفقرة 2") },
+                        modifier = Modifier.testTag("s2_filter_sec2")
+                    )
+                    FilterChip(
+                        selected = filterMode == 2,
+                        onClick = { filterMode = 2 },
+                        label = { Text("قرآني فردي") },
+                        leadingIcon = { Icon(Icons.Filled.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("s2_filter_quran")
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
 
-                if (state.availableQuestions.isEmpty()) {
-                    BoxMessage("لا توجد أسئلة متاحة في بنك الأسئلة")
+                if (displayedQuestions.isEmpty()) {
+                    BoxMessage("لا توجد أسئلة مطابقة لهذا التصنيف")
                 } else {
                     LazyColumn(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(state.availableQuestions, key = { it.id }) { q ->
+                        items(displayedQuestions, key = { it.id }) { q ->
                             val isSelected = state.selectedQuestion?.id == q.id
                             Card(
                                 onClick = { onPickQuestion(q) },
@@ -169,6 +207,25 @@ fun Section2View(
                                     .testTag("s2_pick_question_${q.id}")
                             ) {
                                 Column(modifier = Modifier.padding(12.dp)) {
+                                    if (q.questionType == QuestionType.QURAN) {
+                                        Surface(
+                                            shape = MaterialTheme.shapes.small,
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            modifier = Modifier.padding(bottom = 6.dp)
+                                        ) {
+                                            val label = buildString {
+                                                append("قرآني")
+                                                if (!q.surahName.isNullOrBlank()) append(" • سورة ${q.surahName}")
+                                                if (!q.ayahNumber.isNullOrBlank()) append(" (${q.ayahNumber})")
+                                            }
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
                                     Text(
                                         text = q.text,
                                         style = MaterialTheme.typography.bodyLarge
@@ -179,6 +236,12 @@ fun Section2View(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    if (isSelected) {
+                                        QuestionExtrasBanner(
+                                            question = q,
+                                            modifier = Modifier.padding(top = 6.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

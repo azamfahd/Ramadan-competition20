@@ -180,6 +180,10 @@ private fun TeamGuessPanel(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary
             )
+            QuestionExtrasBanner(
+                question = question,
+                modifier = Modifier.padding(top = 8.dp)
+            )
         }
     }
     Spacer(modifier = Modifier.height(20.dp))

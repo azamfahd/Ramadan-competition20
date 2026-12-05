@@ -19,15 +19,19 @@ sealed class Screen(val route: String) {
             else "contestant/edit?teamId=$teamId&contestantId=$contestantId"
     }
 
-    // بنك الأسئلة
+    // بنك الأسئلة والمخطط الشهري
     data object Questions : Screen("questions")
     data object AddEditQuestion : Screen("question/edit?questionId={questionId}") {
         fun create(questionId: Int? = null): String =
             if (questionId == null) "question/edit?questionId=-1" else "question/edit?questionId=$questionId"
     }
     data object ImportQuestions : Screen("questions/import")
+    data object Planner : Screen("planner?dayId={dayId}") {
+        fun create(dayId: Int? = null): String =
+            if (dayId == null) "planner?dayId=-1" else "planner?dayId=$dayId"
+    }
 
-    // الأيام والجلسة
+    // الأيام والجلسة والعرض الجماهيري
     data object Days : Screen("days")
     data object Session : Screen("session/{dayId}") {
         fun create(dayId: Int) = "session/$dayId"
@@ -35,15 +39,20 @@ sealed class Screen(val route: String) {
     data object DaySummary : Screen("session/{dayId}/summary") {
         fun create(dayId: Int): String = "session/$dayId/summary"
     }
+    data object AudienceDisplay : Screen("display/audience")
+    data object LanHub : Screen("display/lan_hub")
+    data object TeamClient : Screen("display/team_client")
 
-    // النتائج والتصدير
+    // النتائج والإحصائيات والتصدير
     data object Leaderboard : Screen("leaderboard")
     data object DailyResults : Screen("results/daily/{dayId}") {
         fun create(dayId: Int): String = "results/daily/$dayId"
     }
+    data object Analytics : Screen("results/analytics")
     data object Export : Screen("results/export")
 
-    // الإعدادات والنسخ الاحتياطي
+    // الإعدادات والنسخ الاحتياطي وسجل التدقيق
     data object Settings : Screen("settings")
     data object Backup : Screen("settings/backup")
+    data object AuditLog : Screen("settings/audit")
 }

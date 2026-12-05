@@ -47,6 +47,37 @@ interface SessionRepository {
         secondTeamId: Int,
         secondCorrect: Boolean
     )
+    suspend fun submitSection7Result(
+        dayId: Int,
+        questionId: Int,
+        teamId: Int,
+        isCorrect: Boolean,
+        pointsAwarded: Int,
+        reason: String
+    ): Long
+    suspend fun submitSection8QuranResult(
+        dayId: Int,
+        questionId: Int,
+        teamId: Int,
+        isCorrect: Boolean,
+        pointsAwarded: Int,
+        reason: String
+    ): Long
+    suspend fun submitSection8Transfer(
+        dayId: Int,
+        fromTeamId: Int,
+        toTeamId: Int,
+        points: Int,
+        reason: String
+    ): Long
+    suspend fun submitSection9Result(
+        dayId: Int,
+        questionId: Int,
+        teamId: Int,
+        isCorrect: Boolean,
+        pointsAwarded: Int,
+        reason: String
+    ): Long
     suspend fun undoLastAnswer(dayId: Int): Int
     suspend fun recordOrderSubmission(submission: OrderSubmission): Long
     fun observeOrderSubmissions(dayId: Int, sectionId: Int): Flow<List<OrderSubmission>>

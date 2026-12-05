@@ -1,5 +1,38 @@
 package com.example.domain.model
 
+enum class QuestionType(val labelAr: String, val hintAr: String) {
+    DIRECT("مباشر", "سؤال وإجابة نصية مباشرة"),
+    MCQ("اختيارات من متعدد", "سؤال مع 3 أو 4 اختيارات وتحديد الإجابة الصحيحة"),
+    TRUE_FALSE("صح أم خطأ", "عبارة يُجاب عنها بصح أو خطأ"),
+    LETTER("يبدأ بحرف", "سؤال تشترط إجابته البدء بحرف محدد"),
+    QURAN("سؤال قرآني", "استدلال بآية وسورة من القرآن الكريم"),
+    ORDERING("ترتيب", "عناصر مرتبة زمنياً أو منطقياً"),
+    GUESSING("تخمين", "سؤال تخميني أو استنتاجي"),
+    OPEN("مفتوح", "سؤال تحليلي واسع يُقيّم بمعايير"),
+    SHARED("مشترك", "سؤال مشترك للفريقين مع إجابات مستقلة");
+
+    companion object {
+        fun fromDb(raw: String?): QuestionType =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: DIRECT
+    }
+}
+
+object QuestionCategories {
+    val defaults = listOf(
+        "قرآن كريم",
+        "إسلاميات",
+        "السيرة النبوية",
+        "تاريخ",
+        "تاريخ اليمن",
+        "أسئلة الحروف",
+        "أمثال",
+        "صح أم خطأ",
+        "تخمين",
+        "ترتيب",
+        "منوعات"
+    )
+}
+
 data class Team(
     val id: Int,
     val name: String,
@@ -49,7 +82,34 @@ data class Question(
     val options: List<String> = emptyList(),
     val difficulty: Int = 1,
     val points: Int = 1,
-    val isUsed: Boolean = false
+    val isUsed: Boolean = false,
+    val questionType: QuestionType = QuestionType.DIRECT,
+    val category: String = "منوعات",
+    val correctOptionIndex: Int? = null,
+    val requiredLetter: String? = null,
+    val surahName: String? = null,
+    val ayahNumber: String? = null,
+    val explanation: String? = null,
+    val sourceReference: String? = null,
+    val isArchived: Boolean = false
+)
+
+data class QuestionAssignment(
+    val id: Long = 0,
+    val dayId: Int,
+    val sectionId: Int,
+    val questionId: Int,
+    val sequenceOrder: Int = 0,
+    val isReserve: Boolean = false
+)
+
+data class AuditLogEntry(
+    val id: Long = 0,
+    val operation: String,
+    val entityType: String,
+    val entityId: String,
+    val details: String,
+    val createdAt: Long = System.currentTimeMillis()
 )
 
 data class SessionAnswer(
@@ -112,7 +172,7 @@ data class LeaderboardEntry(
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
-enum class ExportFormat { PDF, EXCEL }
+enum class ExportFormat { PDF, EXCEL, CSV, JSON }
 
 data class DayReport(
     val dayId: Int,
@@ -133,10 +193,57 @@ data class SectionBreakdown(
     val teamBTotal: Int
 )
 
+data class TeamAnalytics(
+    val team: Team,
+    val totalAnswers: Int,
+    val correctAnswers: Int,
+    val wrongAnswers: Int,
+    val accuracyPercent: Int,
+    val winsCount: Int,
+    val tiesCount: Int,
+    val averageDailyPoints: Double,
+    val bestDayId: Int?,
+    val bestDayPoints: Int
+)
+
+data class ContestantAnalytics(
+    val contestant: Contestant,
+    val teamName: String,
+    val totalAnswers: Int,
+    val correctAnswers: Int,
+    val accuracyPercent: Int,
+    val bestSectionName: String?
+)
+
+data class DayScorePoint(
+    val dayId: Int,
+    val teamAPoints: Int,
+    val teamBPoints: Int,
+    val teamACumulative: Int,
+    val teamBCumulative: Int
+)
+
+data class AnalyticsSummary(
+    val totalQuestions: Int = 0,
+    val usedQuestions: Int = 0,
+    val totalAnswers: Int = 0,
+    val correctAnswers: Int = 0,
+    val wrongAnswers: Int = 0,
+    val completedDays: Int = 0,
+    val totalPointsAwarded: Int = 0,
+    val teamAnalytics: List<TeamAnalytics> = emptyList(),
+    val topContestants: List<ContestantAnalytics> = emptyList(),
+    val dayProgression: List<DayScorePoint> = emptyList(),
+    val sectionComparisons: List<SectionBreakdown> = emptyList()
+)
+
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val isDarkTheme: Boolean = false,
     val contestantCount: Int = 12,
     val soundEnabled: Boolean = true,
-    val defaultTimerSeconds: Int = 30
+    val defaultTimerSeconds: Int = 30,
+    val competitionName: String = "المسابقة الرمضانية",
+    val organizerName: String = "حمزة الفهيدي",
+    val hijriYear: String = "1447هـ"
 )
