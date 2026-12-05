@@ -98,7 +98,7 @@ fun AddEditQuestionScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("الفقرة", style = MaterialTheme.typography.titleMedium)
+                        Text("الفقرات المستهدفة (يمكن اختيار أكثر من فقرة)", style = MaterialTheme.typography.titleMedium)
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -110,8 +110,8 @@ fun AddEditQuestionScreen(
                             }
                             sectionIds.forEach { (id, label) ->
                                 FilterChip(
-                                    selected = state.sectionId == id,
-                                    onClick = { viewModel.onSectionChange(id) },
+                                    selected = id in state.selectedSectionIds,
+                                    onClick = { viewModel.toggleSectionSelection(id) },
                                     label = { Text(label) },
                                     modifier = Modifier.testTag("question_section_chip_$id")
                                 )
@@ -119,10 +119,10 @@ fun AddEditQuestionScreen(
                         }
                     }
 
-                    // المحور اختياري ويظهر فقط عند اختيار الفقرة الأولى
-                    if (state.sectionId == 1) {
+                    // المحور اختياري ويظهر فقط عند اختيار الفقرة الأولى وضمن المحددات
+                    if (1 in state.selectedSectionIds) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("المحور (اختياري)", style = MaterialTheme.typography.titleMedium)
+                            Text("المحور (اختياري للفقرة 1)", style = MaterialTheme.typography.titleMedium)
                             if (state.axes.isNotEmpty()) {
                                 Row(
                                     modifier = Modifier.horizontalScroll(rememberScrollState()),

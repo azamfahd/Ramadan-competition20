@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class QuestionFormState(
-    val sectionId: Int = 1,
+    val selectedSectionIds: Set<Int> = setOf(1),
     val axisId: Int? = null,
     val axisName: String = "",
     val text: String = "",
@@ -84,7 +84,7 @@ class AddEditQuestionViewModel(
                     existingQuestion = loaded
                     _state.update {
                         it.copy(
-                            sectionId = loaded.sectionId,
+                            selectedSectionIds = setOf(loaded.sectionId),
                             axisId = loaded.axisId,
                             text = loaded.text,
                             answer = loaded.answer,
@@ -101,13 +101,19 @@ class AddEditQuestionViewModel(
         }
     }
 
-    fun onSectionChange(id: Int) {
+    fun toggleSectionSelection(id: Int) {
         _state.update { current ->
+            val nextSet = if (id in current.selectedSectionIds) {
+                if (current.selectedSectionIds.size > 1) current.selectedSectionIds - id else current.selectedSectionIds
+            } else {
+                current.selectedSectionIds + id
+            }
+            val primarySec = nextSet.firstOrNull() ?: 1
             current.copy(
-                sectionId = id,
-                axisId = if (id == 1) current.axisId else null,
-                axisName = if (id == 1) current.axisName else "",
-                pointsText = if (!isEditMode) defaultPoints(id).toString() else current.pointsText
+                selectedSectionIds = nextSet,
+                axisId = if (1 in nextSet) current.axisId else null,
+                axisName = if (1 in nextSet) current.axisName else "",
+                pointsText = if (!isEditMode && nextSet.size == 1) defaultPoints(primarySec).toString() else current.pointsText
             )
         }
     }
@@ -155,13 +161,14 @@ class AddEditQuestionViewModel(
         }
         if (hasError) return
 
-        val points = (s.pointsText.toIntOrNull() ?: defaultPoints(s.sectionId)).coerceAtLeast(1)
+        val primarySec = s.selectedSectionIds.firstOrNull() ?: 1
+        val points = (s.pointsText.toIntOrNull() ?: defaultPoints(primarySec)).coerceAtLeast(1)
 
         _state.update { it.copy(isSaving = true) }
 
         viewModelScope.launch {
             val finalAxisId: Int? = when {
-                s.sectionId != 1 -> null
+                1 !in s.selectedSectionIds -> null
                 s.axisId != null -> s.axisId
                 s.axisName.isNotBlank() -> {
                     val axisResult = addAxis(s.axisName, sectionId = 1)
@@ -179,12 +186,12 @@ class AddEditQuestionViewModel(
                 else -> null
             }
 
-            val result: Result<Any> = if (isEditMode && questionId != null) {
+            if (isEditMode && questionId != null) {
                 val base = existingQuestion
-                updateQuestion(
+                val updateRes = updateQuestion(
                     Question(
                         id = questionId,
-                        sectionId = s.sectionId,
+                        sectionId = primarySec,
                         axisId = finalAxisId,
                         text = s.text.trim(),
                         answer = s.answer.trim(),
@@ -194,25 +201,36 @@ class AddEditQuestionViewModel(
                         isUsed = base?.isUsed ?: false
                     )
                 )
+                _state.update { it.copy(isSaving = false) }
+                updateRes
+                    .onSuccess { _events.send(QuestionFormEvent.Saved) }
+                    .onFailure { err -> _events.send(QuestionFormEvent.Error(err.message ?: "تعذر حفظ السؤال")) }
             } else {
-                addQuestion(
-                    Question(
-                        sectionId = s.sectionId,
-                        axisId = finalAxisId,
-                        text = s.text.trim(),
-                        answer = s.answer.trim(),
-                        difficulty = s.difficulty,
-                        points = points
+                var allSuccess = true
+                var lastErr: String? = null
+                for (secId in s.selectedSectionIds) {
+                    val res = addQuestion(
+                        Question(
+                            sectionId = secId,
+                            axisId = if (secId == 1) finalAxisId else null,
+                            text = s.text.trim(),
+                            answer = s.answer.trim(),
+                            difficulty = s.difficulty,
+                            points = defaultPoints(secId)
+                        )
                     )
-                )
-            }
-
-            _state.update { it.copy(isSaving = false) }
-            result
-                .onSuccess { _events.send(QuestionFormEvent.Saved) }
-                .onFailure { err ->
-                    _events.send(QuestionFormEvent.Error(err.message ?: "تعذر حفظ السؤال"))
+                    if (res.isFailure) {
+                        allSuccess = false
+                        lastErr = res.exceptionOrNull()?.message
+                    }
                 }
+                _state.update { it.copy(isSaving = false) }
+                if (allSuccess) {
+                    _events.send(QuestionFormEvent.Saved)
+                } else {
+                    _events.send(QuestionFormEvent.Error(lastErr ?: "تعذر حفظ بعض الأسئلة"))
+                }
+            }
         }
     }
 

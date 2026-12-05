@@ -97,7 +97,7 @@ fun DailyResultsScreen(
                     Text("إجمالي اليوم", style = MaterialTheme.typography.titleLarge)
                 }
 
-                items(r.teams, key = { it.team.id }) { teamTotal ->
+                items(r.teams, key = { "team_${it.team.id}" }) { teamTotal ->
                     val accent = parseHexColor(teamTotal.team.color, MaterialTheme.colorScheme.primary)
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -132,7 +132,7 @@ fun DailyResultsScreen(
                     }
                 }
 
-                item {
+                item(key = "divider_title") {
                     Spacer(modifier = Modifier.height(4.dp))
                     HorizontalDivider()
                     Spacer(modifier = Modifier.height(4.dp))
@@ -150,7 +150,7 @@ fun DailyResultsScreen(
                     }
                 }
 
-                items(r.sections, key = { it.sectionId }) { sec ->
+                items(r.sections, key = { "section_${it.sectionId}" }) { sec ->
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(
