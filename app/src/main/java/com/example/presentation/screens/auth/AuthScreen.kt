@@ -7,8 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,17 +25,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.TimerOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -46,7 +40,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,7 +66,6 @@ import com.example.domain.model.SubscriptionPlan
 import com.example.presentation.theme.EmeraldDeep
 import com.example.presentation.theme.GoldLuminous
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AuthScreen(
     isLoading: Boolean,
@@ -91,7 +83,6 @@ fun AuthScreen(
     var displayName by rememberSaveable { mutableStateOf("") }
     var organizationName by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
-    var requestPrepared by rememberSaveable { mutableStateOf(false) }
 
     val selectedRole = AccessRole.fromCode(selectedRoleName)
         .takeIf { it in AccessRole.requestableRoles } ?: AccessRole.MANAGER
@@ -155,7 +146,7 @@ fun AuthScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "يمكنك الدخول مباشرة بالتجربة المجانية لمدة 3 أيام، أو إرسال طلب التفعيل ثم المتابعة عبر حساب جوجل",
+                    text = "يمكنك الدخول مباشرة بالتجربة المجانية لمدة 3 أيام، أو تعبئة طلب التفعيل وإرساله مع المتابعة عبر حساب جوجل",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.88f),
                     textAlign = TextAlign.Center
@@ -185,276 +176,162 @@ fun AuthScreen(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (!requestPrepared) {
-                        Text(
-                            text = "طلب التفعيل الرسمي",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "أكمل بيانات الطلب واضغط «إرسال طلب التفعيل»، ثم ستظهر لك خطوة المتابعة عبر حساب جوجل لإرسال الطلب للمالك.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Text(
+                        text = "طلب التفعيل الرسمي",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "أكمل بيانات الطلب واضغط على زر «إرسال طلب التفعيل والمتابعة عبر حساب جوجل» ليتم تسجيل الدخول وإرسال الطلب مباشرة إلى قاعدة بيانات المالك (باستثناء حسابات المالك التي تدخل مباشرة).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
-                        Text(
-                            text = "1. حدد الصلاحية المطلوبة",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
+                    Text(
+                        text = "1. حدد الصلاحية المطلوبة",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
 
-                        AccessRole.requestableRoles.forEach { role ->
-                            val isSelected = selectedRole == role
-                            Surface(
-                                shape = MaterialTheme.shapes.medium,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-                                },
-                                border = BorderStroke(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                                    }
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(enabled = !isLoading) { selectedRoleName = role.name }
-                                    .testTag("auth_role_${role.name.lowercase()}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    RadioButton(
-                                        selected = isSelected,
-                                        enabled = !isLoading,
-                                        onClick = { selectedRoleName = role.name }
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = role.titleAr,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = role.descriptionAr,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Text(
-                            text = "2. اختر مدة الاشتراك المطلوبة",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(top = 2.dp)
-                        )
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            SubscriptionPlan.paidPlans.forEach { plan ->
-                                val selected = selectedPlan == plan
-                                FilterChip(
-                                    selected = selected,
-                                    enabled = !isLoading,
-                                    onClick = { selectedPlanName = plan.name },
-                                    leadingIcon = if (selected) {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.Filled.CheckCircle,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    } else null,
-                                    label = { Text("${plan.titleAr} (${plan.subtitleAr})") },
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("auth_plan_${plan.name.lowercase()}")
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = "3. بيانات مقدم الطلب",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(top = 2.dp)
-                        )
-
-                        OutlinedTextField(
-                            value = displayName,
-                            onValueChange = { displayName = it.take(80) },
-                            enabled = !isLoading,
-                            label = { Text("الاسم الكامل (أو يُؤخذ من جوجل لاحقاً)") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("auth_name_input")
-                        )
-
-                        OutlinedTextField(
-                            value = organizationName,
-                            onValueChange = { organizationName = it.take(100) },
-                            enabled = !isLoading,
-                            label = { Text("اسم المسابقة أو الجهة (اختياري)") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("auth_org_input")
-                        )
-
-                        OutlinedTextField(
-                            value = note,
-                            onValueChange = { note = it.take(300) },
-                            enabled = !isLoading,
-                            label = { Text("ملاحظات للمالك (اختياري)") },
-                            minLines = 2,
-                            maxLines = 3,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("auth_note_input")
-                        )
-
-                        if (deviceSignatureKey.isNotBlank()) {
-                            Surface(
-                                shape = MaterialTheme.shapes.small,
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "مفتاح توقيع الجهاز المرفق تلقائياً: $deviceSignatureKey",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                                )
-                            }
-                        }
-
-                        if (!errorMessage.isNullOrBlank()) {
-                            AuthErrorBanner(errorMessage = errorMessage)
-                        }
-
-                        Button(
-                            onClick = { requestPrepared = true },
-                            enabled = !isLoading,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("auth_prepare_request_button")
-                        ) {
-                            Icon(imageVector = Icons.Filled.Send, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(id = R.string.activation_submit),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    } else {
-                        // Step 2: Shown AFTER user clicks "إرسال طلب التفعيل"
+                    AccessRole.requestableRoles.forEach { role ->
+                        val isSelected = selectedRole == role
                         Surface(
                             shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                            modifier = Modifier.fillMaxWidth()
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+                            },
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !isLoading) { selectedRoleName = role.name }
+                                .testTag("auth_role_${role.name.lowercase()}")
                         ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.CheckCircle,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
+                                RadioButton(
+                                    selected = isSelected,
+                                    enabled = !isLoading,
+                                    onClick = { selectedRoleName = role.name }
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "تم تجهيز طلب التفعيل — المتابعة عبر جوجل",
-                                        style = MaterialTheme.typography.titleMedium,
+                                        text = role.titleAr,
+                                        style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
-                                }
-                                Text(
-                                    text = "الصلاحية المطلوبة: ${selectedRole.titleAr}",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                Text(
-                                    text = "مدة الاشتراك: ${selectedPlan.titleAr} (${selectedPlan.subtitleAr})",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                if (displayName.isNotBlank()) {
                                     Text(
-                                        text = "الاسم: $displayName",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (organizationName.isNotBlank()) {
-                                    Text(
-                                        text = "الجهة: $organizationName",
+                                        text = role.descriptionAr,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
-                        }
-
-                        Text(
-                            text = "اضغط الآن على «المتابعة عبر حساب جوجل» لربط بريدك وإرسال هذا الطلب مباشرة إلى قاعدة بيانات المالك.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        if (!errorMessage.isNullOrBlank()) {
-                            AuthErrorBanner(errorMessage = errorMessage)
-                        }
-
-                        GoogleContinueButton(
-                            isLoading = isLoading,
-                            onClick = {
-                                onContinueWithRequest(
-                                    PendingActivationDraft(
-                                        displayName = displayName,
-                                        organizationName = organizationName,
-                                        note = note,
-                                        requestedRole = selectedRole,
-                                        requestedPlan = selectedPlan
-                                    )
-                                )
-                            }
-                        )
-
-                        TextButton(
-                            onClick = { requestPrepared = false },
-                            enabled = !isLoading,
-                            modifier = Modifier
-                                .align(Alignment.CenterHorizontally)
-                                .testTag("auth_edit_request_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Edit,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("تعديل بيانات الطلب")
                         }
                     }
+
+                    Text(
+                        text = "2. اختر مدة الاشتراك المطلوبة",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+
+                    SubscriptionPlanDropdownButton(
+                        selectedPlan = selectedPlan,
+                        onPlanSelected = { selectedPlanName = it.name },
+                        enabled = !isLoading,
+                        buttonTestTag = "auth_plan_dropdown_button",
+                        itemTestTagPrefix = "auth_plan"
+                    )
+
+                    Text(
+                        text = "3. بيانات مقدم الطلب",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+
+                    OutlinedTextField(
+                        value = displayName,
+                        onValueChange = { displayName = it.take(80) },
+                        enabled = !isLoading,
+                        label = { Text("الاسم الكامل (أو يُؤخذ من جوجل تلقائياً)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_name_input")
+                    )
+
+                    OutlinedTextField(
+                        value = organizationName,
+                        onValueChange = { organizationName = it.take(100) },
+                        enabled = !isLoading,
+                        label = { Text("اسم المسابقة أو الجهة (اختياري)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_org_input")
+                    )
+
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it.take(300) },
+                        enabled = !isLoading,
+                        label = { Text("ملاحظات للمالك (اختياري)") },
+                        minLines = 2,
+                        maxLines = 3,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_note_input")
+                    )
+
+                    if (deviceSignatureKey.isNotBlank()) {
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "مفتاح توقيع الجهاز المرفق تلقائياً: $deviceSignatureKey",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+
+                    if (!errorMessage.isNullOrBlank()) {
+                        AuthErrorBanner(errorMessage = errorMessage)
+                    }
+
+                    GoogleContinueButton(
+                        isLoading = isLoading,
+                        text = "إرسال طلب التفعيل والمتابعة عبر جوجل",
+                        testTag = "auth_submit_with_google_button",
+                        onClick = {
+                            onContinueWithRequest(
+                                PendingActivationDraft(
+                                    displayName = displayName,
+                                    organizationName = organizationName,
+                                    note = note,
+                                    requestedRole = selectedRole,
+                                    requestedPlan = selectedPlan
+                                )
+                            )
+                        }
+                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),

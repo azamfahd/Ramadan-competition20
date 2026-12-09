@@ -105,4 +105,31 @@ class ReleaseVersionComparatorTest {
         assertNull(parseLatestReleaseJson(draftJson))
         assertNull(parseLatestReleaseJson(preJson))
     }
+
+    @Test
+    fun formatsReleaseApkSizeInArabicSafely() {
+        val json = """
+            {
+              "tag_name": "v1.0.25",
+              "name": "Release 1.0.25",
+              "body": "- Bug fix",
+              "html_url": "https://github.com/azamfahd/Ramadan-competition20/releases/tag/v1.0.25",
+              "updated_at": "2026-12-09T12:00:00Z",
+              "draft": false,
+              "prerelease": false,
+              "assets": [
+                {
+                  "name": "ramadan-quiz-latest.apk",
+                  "size": 12582912,
+                  "browser_download_url": "https://github.com/azamfahd/Ramadan-competition20/releases/download/v1.0.25/ramadan-quiz-latest.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = parseLatestReleaseJson(json)!!
+        assertEquals(12582912L, parsed.apkSizeBytes)
+        assertEquals("12.0 ميجابايت", parsed.formattedSizeArabic())
+        assertEquals("512 كيلوبايت", formatApkSizeArabic(512L * 1024L))
+        assertNull(formatApkSizeArabic(0L))
+    }
 }

@@ -82,6 +82,7 @@ import com.example.presentation.common.components.AppTopBar
 import com.example.presentation.common.components.ConfirmDialog
 import com.example.presentation.common.components.EmptyState
 import com.example.presentation.common.components.LoadingIndicator
+import com.example.presentation.screens.auth.SubscriptionPlanDropdownButton
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -758,21 +759,16 @@ private fun ApproveActivationDialog(
                 }
 
                 Text("اختر مدة التفعيل:", style = MaterialTheme.typography.labelLarge)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    SubscriptionPlan.paidPlans.forEach { plan ->
-                        FilterChip(
-                            selected = parsedCustomDays == null && selectedPlan == plan,
-                            onClick = {
-                                selectedPlan = plan
-                                customDaysText = ""
-                            },
-                            label = { Text(plan.titleAr) }
-                        )
-                    }
-                }
+                SubscriptionPlanDropdownButton(
+                    selectedPlan = selectedPlan,
+                    onPlanSelected = { plan ->
+                        selectedPlan = plan
+                        customDaysText = ""
+                    },
+                    customSelectionLabel = parsedCustomDays?.let { "مدة مخصصة ($it يوماً)" },
+                    buttonTestTag = "owner_plan_dropdown_button",
+                    itemTestTagPrefix = "owner_plan"
+                )
 
                 OutlinedTextField(
                     value = customDaysText,

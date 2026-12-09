@@ -5,8 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,11 +19,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhonelinkLock
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.TimerOff
@@ -34,7 +32,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -72,7 +69,7 @@ import com.example.domain.model.SubscriptionPlan
 import com.example.domain.model.UserActivation
 import kotlinx.coroutines.flow.Flow
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ActivationScreen(
     state: AccessGateUiState,
@@ -89,6 +86,8 @@ fun ActivationScreen(
         plan: SubscriptionPlan
     ) -> Unit,
     activeLocalTrialDays: Int? = null,
+    canStartLocalTrial: Boolean = false,
+    onStartLocalTrialWhilePending: () -> Unit = {},
     onResumeLocalTrial: () -> Unit = {},
     onRetry: () -> Unit,
     onSignOut: () -> Unit,
@@ -140,7 +139,6 @@ fun ActivationScreen(
 
     val isSuspendedOnly = state is AccessGateUiState.SuspendedOrExpired && !state.isExpired
     val showForm = state is AccessGateUiState.NeedsRequest ||
-        state is AccessGateUiState.WaitingApproval ||
         state is AccessGateUiState.Rejected ||
         (state is AccessGateUiState.SuspendedOrExpired && state.isExpired)
 
@@ -197,7 +195,41 @@ fun ActivationScreen(
                     )
                 }
 
-                if (activeLocalTrialDays != null && activeLocalTrialDays > 0) {
+                if (activeLocalTrialDays != null && activeLocalTrialDays > 0 && state is AccessGateUiState.WaitingApproval) {
+                    item {
+                        Button(
+                            onClick = onResumeLocalTrial,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("activation_resume_local_trial_button")
+                        ) {
+                            Icon(imageVector = Icons.Filled.PlayArrow, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "استكمال التجربة المجانية أثناء الانتظار (متبقي $activeLocalTrialDays يوم)",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                } else if (canStartLocalTrial && state is AccessGateUiState.WaitingApproval) {
+                    item {
+                        Button(
+                            onClick = onStartLocalTrialWhilePending,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("activation_start_local_trial_button")
+                        ) {
+                            Icon(imageVector = Icons.Filled.PlayArrow, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "الدخول بالتجربة المجانية (3 أيام) أثناء انتظار الموافقة",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                } else if (activeLocalTrialDays != null && activeLocalTrialDays > 0 && state !is AccessGateUiState.DeviceMismatch) {
                     item {
                         OutlinedButton(
                             onClick = onResumeLocalTrial,
@@ -257,10 +289,15 @@ fun ActivationScreen(
                             StatusBannerCard(
                                 icon = Icons.Filled.HourglassTop,
                                 title = "طلبك قيد المراجعة لدى مالك البرنامج",
-                                subtitle = "نوع الطلب: ${state.activation.requestedRole.titleAr} • المدة المطلوبة: ${state.activation.requestedPlan.titleAr}. سيفتح البرنامج تلقائياً فور موافقة المالك.",
+                                subtitle = "تم استلام طلبك وحفظه في قاعدة البيانات بنجاح ولا يمكن تكرار الإرسال أثناء المراجعة. سيفتح البرنامج تلقائياً فور موافقة المالك أو سيظهر إشعار في حال الرفض.",
                                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                actionLabel = "تحديث حالة الطلب",
+                                onAction = onRetry
                             )
+                        }
+                        item {
+                            WaitingRequestDetailsCard(activation = state.activation)
                         }
                     }
 
@@ -399,30 +436,13 @@ fun ActivationScreen(
                                     modifier = Modifier.padding(top = 4.dp)
                                 )
 
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    SubscriptionPlan.paidPlans.forEach { plan ->
-                                        FilterChip(
-                                            selected = selectedPlan == plan,
-                                            onClick = { selectedPlan = plan },
-                                            leadingIcon = if (selectedPlan == plan) {
-                                                {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.CheckCircle,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                            } else null,
-                                            label = { Text("${plan.titleAr} (${plan.subtitleAr})") },
-                                            modifier = Modifier
-                                                .height(48.dp)
-                                                .testTag("activation_plan_${plan.name.lowercase()}")
-                                        )
-                                    }
-                                }
+                                SubscriptionPlanDropdownButton(
+                                    selectedPlan = selectedPlan,
+                                    onPlanSelected = { selectedPlan = it },
+                                    enabled = !isSubmitting,
+                                    buttonTestTag = "activation_plan_dropdown_button",
+                                    itemTestTagPrefix = "activation_plan"
+                                )
 
                                 Text(
                                     text = "3. بيانات مقدم الطلب",
@@ -640,5 +660,71 @@ private fun StatusBannerCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun WaitingRequestDetailsCard(activation: UserActivation) {
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("waiting_request_details_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "تفاصيل الطلب المسجّل في قاعدة البيانات",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            WaitingDetailRow(label = "حالة الطلب", value = "بانتظار موافقة المالك (PENDING)")
+            if (activation.displayName.isNotBlank()) {
+                WaitingDetailRow(label = "مقدم الطلب", value = activation.displayName)
+            }
+            if (activation.email.isNotBlank()) {
+                WaitingDetailRow(label = "البريد الإلكتروني", value = activation.email)
+            }
+            WaitingDetailRow(label = "الصلاحية المطلوبة", value = activation.requestedRole.titleAr)
+            WaitingDetailRow(
+                label = "الباقة المطلوبة",
+                value = "${activation.requestedPlan.titleAr} (${activation.requestedPlan.subtitleAr})"
+            )
+            if (activation.organizationName.isNotBlank()) {
+                WaitingDetailRow(label = "الجهة / المسابقة", value = activation.organizationName)
+            }
+            if (activation.note.isNotBlank()) {
+                WaitingDetailRow(label = "الملاحظات", value = activation.note)
+            }
+            if (activation.deviceSignatureKey.isNotBlank()) {
+                WaitingDetailRow(label = "توقيع الجهاز", value = activation.deviceSignatureKey)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WaitingDetailRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = "$label:",
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.widthIn(min = 108.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f)
+        )
     }
 }

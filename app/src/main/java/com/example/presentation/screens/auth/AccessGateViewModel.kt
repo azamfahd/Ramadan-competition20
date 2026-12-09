@@ -3,6 +3,7 @@ package com.example.presentation.screens.auth
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.repository.ActivationRepository
+import com.example.data.repository.SubmitActivationOutcome
 import com.example.domain.model.AccessRole
 import com.example.domain.model.ActivationStatus
 import com.example.domain.model.PendingActivationDraft
@@ -165,13 +166,17 @@ class AccessGateViewModel(
                             requestedPlan = draft.requestedPlan
                         )
                         result.fold(
-                            onSuccess = {
+                            onSuccess = { outcome ->
                                 _submissionError.value = null
-                                _events.send(
-                                    ActivationFormEvent.Info(
-                                        "تم إرسال طلب التفعيل بنجاح، وسيتم فتح البرنامج تلقائياً عند موافقة المالك."
-                                    )
-                                )
+                                val infoMsg = when (outcome) {
+                                    SubmitActivationOutcome.SUBMITTED ->
+                                        "تم إرسال طلب التفعيل وحفظه في قاعدة البيانات بنجاح، وسيتم فتح البرنامج تلقائياً عند موافقة المالك."
+                                    SubmitActivationOutcome.ALREADY_PENDING ->
+                                        "لديك طلب تفعيل قيد المراجعة في قاعدة البيانات بالفعل، ولا حاجة لإعادة الإرسال."
+                                    SubmitActivationOutcome.ALREADY_APPROVED ->
+                                        "حسابك مفعّل بالفعل، تم فتح البرنامج."
+                                }
+                                _events.send(ActivationFormEvent.Info(infoMsg))
                             },
                             onFailure = { err ->
                                 val detail = activationRepository.describeFirestoreFailure(err)
@@ -290,11 +295,17 @@ class AccessGateViewModel(
             )
             _isSubmitting.value = false
             result.fold(
-                onSuccess = {
+                onSuccess = { outcome ->
                     _submissionError.value = null
-                    _events.send(
-                        ActivationFormEvent.Info("تم إرسال طلب التفعيل بنجاح، وسيتم فتح البرنامج تلقائياً عند موافقة المالك.")
-                    )
+                    val infoMsg = when (outcome) {
+                        SubmitActivationOutcome.SUBMITTED ->
+                            "تم إرسال طلب التفعيل وحفظه في قاعدة البيانات بنجاح، وسيتم فتح البرنامج تلقائياً عند موافقة المالك."
+                        SubmitActivationOutcome.ALREADY_PENDING ->
+                            "لديك طلب تفعيل قيد المراجعة في قاعدة البيانات بالفعل، ولا حاجة لإعادة الإرسال."
+                        SubmitActivationOutcome.ALREADY_APPROVED ->
+                            "حسابك مفعّل بالفعل."
+                    }
+                    _events.send(ActivationFormEvent.Info(infoMsg))
                 },
                 onFailure = { error ->
                     val detail = activationRepository.describeFirestoreFailure(error)

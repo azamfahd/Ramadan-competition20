@@ -37,6 +37,12 @@ data class DatabaseConnectionReport(
     val errorDetails: String? = null
 )
 
+enum class SubmitActivationOutcome {
+    SUBMITTED,
+    ALREADY_PENDING,
+    ALREADY_APPROVED
+}
+
 class ActivationRepository(
     private val db: FirebaseFirestore,
     private val deviceInfoProvider: () -> com.example.security.DeviceSignatureInfo = {
@@ -125,7 +131,7 @@ class ActivationRepository(
         note: String,
         requestedRole: AccessRole,
         requestedPlan: SubscriptionPlan
-    ): Result<Unit> {
+    ): Result<SubmitActivationOutcome> {
         val uid = user.uid
         val docRef = activationsCollection.document(uid)
         val sanitizedRole = if (requestedRole in AccessRole.requestableRoles) {
@@ -142,7 +148,7 @@ class ActivationRepository(
         val deviceInfo = currentDeviceSignatureInfo()
 
         return try {
-            val existing = docRef.get().await()
+            val existing = docRef.get(Source.SERVER).await()
             if (!existing.exists()) {
                 val payload = UserActivationDto.createPendingMap(
                     uid = uid,
@@ -156,19 +162,40 @@ class ActivationRepository(
                     deviceModel = deviceInfo.deviceModel
                 )
                 docRef.set(payload).await()
+                val verified = docRef.get(Source.SERVER).await()
+                if (!verified.exists()) {
+                    return Result.failure(
+                        IllegalStateException("لم يتم تأكيد حفظ الطلب في قاعدة البيانات السحابية.")
+                    )
+                }
+                Result.success(SubmitActivationOutcome.SUBMITTED)
             } else {
-                val updatePayload = UserActivationDto.resubmitUpdateMap(
-                    displayName = sanitizedName,
-                    organizationName = sanitizedOrg,
-                    note = sanitizedNote,
-                    requestedRole = sanitizedRole,
-                    requestedPlan = sanitizedPlan,
-                    deviceSignatureKey = deviceInfo.deviceSignatureKey,
-                    deviceModel = deviceInfo.deviceModel
-                )
-                docRef.update(updatePayload).await()
+                val existingDomain = existing.toObject(
+                    UserActivationDto::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )?.toDomain()
+                val now = System.currentTimeMillis()
+                when {
+                    existingDomain?.status == ActivationStatus.PENDING ->
+                        Result.success(SubmitActivationOutcome.ALREADY_PENDING)
+                    existingDomain != null && existingDomain.isActiveAt(now) ->
+                        Result.success(SubmitActivationOutcome.ALREADY_APPROVED)
+                    else -> {
+                        val updatePayload = UserActivationDto.resubmitUpdateMap(
+                            displayName = sanitizedName,
+                            organizationName = sanitizedOrg,
+                            note = sanitizedNote,
+                            requestedRole = sanitizedRole,
+                            requestedPlan = sanitizedPlan,
+                            deviceSignatureKey = deviceInfo.deviceSignatureKey,
+                            deviceModel = deviceInfo.deviceModel
+                        )
+                        docRef.update(updatePayload).await()
+                        docRef.get(Source.SERVER).await()
+                        Result.success(SubmitActivationOutcome.SUBMITTED)
+                    }
+                }
             }
-            Result.success(Unit)
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {

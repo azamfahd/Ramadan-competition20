@@ -32,6 +32,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 private const val UPDATE_CHANNEL_ID = "app_updates"
@@ -45,6 +46,7 @@ private const val KEY_CACHED_VERSION = "cached_release_version"
 private const val KEY_CACHED_TITLE = "cached_release_title"
 private const val KEY_CACHED_NOTES = "cached_release_notes"
 private const val KEY_CACHED_APK_URL = "cached_release_apk_url"
+private const val KEY_CACHED_APK_SIZE = "cached_release_apk_size"
 private const val KEY_CACHED_PAGE_URL = "cached_release_page_url"
 private const val KEY_CACHED_UPDATED_AT = "cached_release_updated_at"
 private const val KEY_CACHED_FINGERPRINT = "cached_release_fingerprint"
@@ -60,12 +62,24 @@ data class AvailableReleaseUpdate(
     val title: String,
     val releaseNotes: String,
     val apkUrl: String,
+    val apkSizeBytes: Long = 0L,
     val releasePageUrl: String,
     val updatedAt: String,
     val fingerprint: String
 ) {
     val downloadUrl: String
         get() = apkUrl.ifBlank { releasePageUrl.ifBlank { GITHUB_RELEASES_PAGE } }
+
+    fun formattedSizeArabic(): String? = formatApkSizeArabic(apkSizeBytes)
+}
+
+internal fun formatApkSizeArabic(bytes: Long): String? {
+    if (bytes <= 0L) return null
+    return when {
+        bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f ميجابايت", bytes / (1024.0 * 1024.0))
+        bytes >= 1024L -> "${bytes / 1024L} كيلوبايت"
+        else -> "$bytes بايت"
+    }
 }
 
 sealed interface UpdateCheckResult {
@@ -130,6 +144,7 @@ object ReleaseUpdateMonitor {
 
         val cachedVersion = prefs.getString(KEY_CACHED_VERSION, null).orEmpty()
         val cachedApkUrl = prefs.getString(KEY_CACHED_APK_URL, null).orEmpty()
+        val cachedApkSize = prefs.getLong(KEY_CACHED_APK_SIZE, 0L)
         val cachedPageUrl = prefs.getString(KEY_CACHED_PAGE_URL, null).orEmpty()
         val cachedFingerprint = prefs.getString(KEY_CACHED_FINGERPRINT, null).orEmpty()
         if (cachedVersion.isNotBlank() && isRemoteVersionNewer(cachedVersion, BuildConfig.VERSION_NAME)) {
@@ -139,6 +154,7 @@ object ReleaseUpdateMonitor {
                     .ifBlank { "الإصدار $cachedVersion" },
                 releaseNotes = prefs.getString(KEY_CACHED_NOTES, null).orEmpty(),
                 apkUrl = cachedApkUrl,
+                apkSizeBytes = cachedApkSize,
                 releasePageUrl = cachedPageUrl.ifBlank { GITHUB_RELEASES_PAGE },
                 updatedAt = prefs.getString(KEY_CACHED_UPDATED_AT, null).orEmpty(),
                 fingerprint = cachedFingerprint.ifBlank { cachedVersion }
@@ -262,6 +278,7 @@ object ReleaseUpdateMonitor {
             .putString(KEY_CACHED_TITLE, release.title)
             .putString(KEY_CACHED_NOTES, release.releaseNotes)
             .putString(KEY_CACHED_APK_URL, release.apkUrl)
+            .putLong(KEY_CACHED_APK_SIZE, release.apkSizeBytes)
             .putString(KEY_CACHED_PAGE_URL, release.releasePageUrl)
             .putString(KEY_CACHED_UPDATED_AT, release.updatedAt)
             .putString(KEY_CACHED_FINGERPRINT, release.fingerprint)
@@ -275,6 +292,7 @@ object ReleaseUpdateMonitor {
             .remove(KEY_CACHED_TITLE)
             .remove(KEY_CACHED_NOTES)
             .remove(KEY_CACHED_APK_URL)
+            .remove(KEY_CACHED_APK_SIZE)
             .remove(KEY_CACHED_PAGE_URL)
             .remove(KEY_CACHED_UPDATED_AT)
             .remove(KEY_CACHED_FINGERPRINT)
@@ -405,24 +423,30 @@ internal fun parseLatestReleaseJson(json: String): AvailableReleaseUpdate? {
 
     val assets = release.optJSONArray("assets")
     var latestApkUrl = ""
+    var latestApkSize = 0L
     var fallbackApkUrl = ""
+    var fallbackApkSize = 0L
     if (assets != null) {
         for (index in 0 until assets.length()) {
             val asset = assets.optJSONObject(index) ?: continue
             val name = asset.optString("name")
             val url = asset.optString("browser_download_url")
+            val size = asset.optLong("size", 0L).coerceAtLeast(0L)
             if (!url.startsWith("https://github.com/")) continue
             if (name == "ramadan-quiz-latest.apk") {
                 latestApkUrl = url
+                latestApkSize = size
                 break
             }
             if (fallbackApkUrl.isBlank() && name.endsWith(".apk", ignoreCase = true)) {
                 fallbackApkUrl = url
+                fallbackApkSize = size
             }
         }
     }
 
     val resolvedApkUrl = latestApkUrl.ifBlank { fallbackApkUrl }
+    val resolvedApkSize = if (latestApkUrl.isNotBlank()) latestApkSize else fallbackApkSize
     if (resolvedApkUrl.isBlank() && releasePageUrl.isBlank()) return null
 
     val fingerprint = buildString {
@@ -440,6 +464,7 @@ internal fun parseLatestReleaseJson(json: String): AvailableReleaseUpdate? {
         title = title,
         releaseNotes = rawNotes,
         apkUrl = resolvedApkUrl,
+        apkSizeBytes = resolvedApkSize,
         releasePageUrl = releasePageUrl,
         updatedAt = updatedAt,
         fingerprint = fingerprint

@@ -315,5 +315,38 @@ class CloudAccessModelsTest {
             AccessRole.OWNER,
             (ownerState as com.example.presentation.screens.auth.AccessGateUiState.Unlocked).session.role
         )
+
+        val approvedActivation = pendingActivation.copy(
+            status = ActivationStatus.APPROVED,
+            approvedRole = AccessRole.MANAGER,
+            approvedDays = 30,
+            activatedAtMillis = now,
+            expiresAtMillis = now + 30L * UserActivation.MILLIS_PER_DAY
+        )
+        val approvedState = com.example.presentation.screens.auth.AccessGateViewModel.resolveAccessStateForAccount(
+            uid = "user-pending",
+            email = "normaluser@gmail.com",
+            isEmailVerified = true,
+            activation = approvedActivation,
+            nowMillis = now
+        )
+        assertTrue(approvedState is com.example.presentation.screens.auth.AccessGateUiState.Unlocked)
+        assertEquals(
+            AccessRole.MANAGER,
+            (approvedState as com.example.presentation.screens.auth.AccessGateUiState.Unlocked).session.role
+        )
+    }
+
+    @Test
+    fun `submit activation outcome covers fresh submission, duplicate pending block, and already approved`() {
+        val outcomes = com.example.data.repository.SubmitActivationOutcome.entries
+        assertEquals(
+            setOf(
+                com.example.data.repository.SubmitActivationOutcome.SUBMITTED,
+                com.example.data.repository.SubmitActivationOutcome.ALREADY_PENDING,
+                com.example.data.repository.SubmitActivationOutcome.ALREADY_APPROVED
+            ),
+            outcomes.toSet()
+        )
     }
 }

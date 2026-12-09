@@ -108,6 +108,25 @@ fun InAppUpdateHost(
         dialogExplicitlyOpened || dismissedFingerprint != it.fingerprint
     }
 
+    val openDownload: (AvailableReleaseUpdate) -> Unit = { release ->
+        dialogExplicitlyOpened = false
+        ReleaseUpdateMonitor.dismissInAppPrompt(context, release.fingerprint)
+        val launched = ReleaseUpdateMonitor.openUpdateDownload(context, release)
+        if (!launched) {
+            Toast.makeText(
+                context,
+                context.getString(R.string.in_app_update_download_failed),
+                Toast.LENGTH_LONG
+            ).show()
+        } else {
+            Toast.makeText(
+                context,
+                "بدأ تنزيل التحديث في الخلفية — عند اكتماله من إشعار الهاتف اضغط تثبيت فوق النسخة الحالية.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
         AnimatedVisibility(
             visible = bannerUpdate != null,
@@ -118,18 +137,7 @@ fun InAppUpdateHost(
                 InAppUpdateBanner(
                     release = bannerUpdate,
                     onOpenDetails = { dialogExplicitlyOpened = true },
-                    onUpdateNow = {
-                        dialogExplicitlyOpened = false
-                        ReleaseUpdateMonitor.dismissInAppPrompt(context, bannerUpdate.fingerprint)
-                        val launched = ReleaseUpdateMonitor.openUpdateDownload(context, bannerUpdate)
-                        if (!launched) {
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.in_app_update_download_failed),
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
-                    },
+                    onUpdateNow = { openDownload(bannerUpdate) },
                     onDismissBanner = {
                         hiddenBannerFingerprint = bannerUpdate.fingerprint
                     }
@@ -156,18 +164,7 @@ fun InAppUpdateHost(
     if (dialogUpdate != null) {
         InAppUpdateDialog(
             release = dialogUpdate,
-            onUpdateNow = {
-                dialogExplicitlyOpened = false
-                ReleaseUpdateMonitor.dismissInAppPrompt(context, dialogUpdate.fingerprint)
-                val launched = ReleaseUpdateMonitor.openUpdateDownload(context, dialogUpdate)
-                if (!launched) {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.in_app_update_download_failed),
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            },
+            onUpdateNow = { openDownload(dialogUpdate) },
             onLater = {
                 dialogExplicitlyOpened = false
                 ReleaseUpdateMonitor.dismissInAppPrompt(context, dialogUpdate.fingerprint)
@@ -183,6 +180,7 @@ private fun InAppUpdateBanner(
     onUpdateNow: () -> Unit,
     onDismissBanner: () -> Unit
 ) {
+    val sizeText = remember(release.apkSizeBytes) { release.formattedSizeArabic() }
     Surface(
         color = MaterialTheme.colorScheme.primaryContainer,
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -216,7 +214,11 @@ private fun InAppUpdateBanner(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(R.string.in_app_update_banner_title, release.version),
+                    text = if (sizeText != null) {
+                        "${stringResource(R.string.in_app_update_banner_title, release.version)} • $sizeText"
+                    } else {
+                        stringResource(R.string.in_app_update_banner_title, release.version)
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -273,6 +275,7 @@ fun InAppUpdateDialog(
     val formattedNotes = remember(release.releaseNotes) {
         formatReleaseNotesForUi(release.releaseNotes)
     }
+    val sizeText = remember(release.apkSizeBytes) { release.formattedSizeArabic() }
 
     AlertDialog(
         onDismissRequest = onLater,
@@ -394,7 +397,11 @@ fun InAppUpdateDialog(
 
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "عند الضغط على «تحديث البرنامج الآن» سيتم تنزيل حزمة التحديث APK مباشرة ثم تثبيتها فوق النسخة الحالية بدون فقدان بياناتك.",
+                    text = buildString {
+                        append("عند الضغط على «تحديث البرنامج الآن» سيتم تنزيل حزمة التحديث")
+                        if (sizeText != null) append(" ($sizeText)")
+                        append(" في الخلفية عبر متصفح الجهاز، وعند اكتمال التنزيل من شريط الإشعارات اضغط تثبيت ليُدمج التحديث فوق النسخة الحالية بدون تكرار التطبيق أو فقدان بياناتك.")
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

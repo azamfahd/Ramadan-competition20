@@ -10,10 +10,33 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -24,10 +47,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -211,8 +238,14 @@ private fun AuthAndActivationGate() {
     val trialState = trialStateOrNull
 
     if (signedInUser != null) {
-        val now = System.currentTimeMillis()
-        val activeLocalDays = trialState?.takeIf { it.isActiveNow(now) }?.remainingDaysAt(now)
+        var useLocalTrialWhilePending by rememberSaveable(signedInUser.uid) {
+            mutableStateOf(false)
+        }
+        LaunchedEffect(pendingDraft) {
+            if (pendingDraft != null) {
+                useLocalTrialWhilePending = false
+            }
+        }
         key(signedInUser.uid) {
             AccessGateContent(
                 user = signedInUser,
@@ -220,17 +253,33 @@ private fun AuthAndActivationGate() {
                 onDraftConsumed = { pendingDraft = null },
                 openSettingsOnLaunch = openSettingsAfterAuth,
                 onSettingsOpened = { openSettingsAfterAuth = false },
-                activeLocalTrialDays = activeLocalDays,
-                onResumeLocalTrial = {
-                    pendingDraft = null
+                trialState = trialState,
+                useLocalTrialWhilePending = useLocalTrialWhilePending,
+                onStartLocalTrialWhilePending = { role ->
+                    scope.launch {
+                        val started = localTrialManager.startDirectTrial(role)
+                        val nowMillis = System.currentTimeMillis()
+                        if (started || (trialState?.isActiveNow(nowMillis) == true)) {
+                            useLocalTrialWhilePending = true
+                        }
+                    }
+                },
+                onResumeLocalTrialWhilePending = {
                     forceShowAuth = false
                     openSettingsAfterAuth = false
+                    useLocalTrialWhilePending = true
+                },
+                onExitLocalTrialToWaiting = {
+                    useLocalTrialWhilePending = false
+                },
+                onTouchTrialClock = {
                     scope.launch {
-                        GoogleAuthHelper.signOut(context)
+                        localTrialManager.touchClock()
                     }
                 },
                 onSignOut = {
                     pendingDraft = null
+                    useLocalTrialWhilePending = false
                     forceShowAuth = true
                     openSettingsAfterAuth = false
                     scope.launch {
@@ -311,8 +360,12 @@ private fun AccessGateContent(
     onDraftConsumed: () -> Unit,
     openSettingsOnLaunch: Boolean,
     onSettingsOpened: () -> Unit,
-    activeLocalTrialDays: Int?,
-    onResumeLocalTrial: () -> Unit,
+    trialState: LocalTrialState?,
+    useLocalTrialWhilePending: Boolean,
+    onStartLocalTrialWhilePending: (com.example.domain.model.AccessRole) -> Unit,
+    onResumeLocalTrialWhilePending: () -> Unit,
+    onExitLocalTrialToWaiting: () -> Unit,
+    onTouchTrialClock: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val viewModel: AccessGateViewModel = appViewModel(key = "access_gate_${user.uid}") { container ->
@@ -328,21 +381,75 @@ private fun AccessGateContent(
     val isSubmitting by viewModel.isSubmitting.collectAsStateWithLifecycle()
     val submissionError by viewModel.submissionError.collectAsStateWithLifecycle()
 
-    when (val state = gateState) {
-        is AccessGateUiState.Loading -> {
+    val now = System.currentTimeMillis()
+    val activeTrialState = trialState?.takeIf { it.isActiveNow(now) }
+    val activeLocalTrialDays = activeTrialState?.remainingDaysAt(now)
+    val canStartLocalTrial = trialState != null && !trialState.hasUsedTrial
+
+    val state = gateState
+    val isPendingTrial = state is AccessGateUiState.WaitingApproval &&
+        useLocalTrialWhilePending &&
+        activeTrialState != null &&
+        activeLocalTrialDays != null &&
+        activeLocalTrialDays > 0
+
+    when {
+        state is AccessGateUiState.Loading -> {
             LoadingIndicator(modifier = Modifier.fillMaxSize())
         }
 
-        is AccessGateUiState.Unlocked -> {
-            RamadanQuizNavGraph(
-                userAccess = state.session,
-                openSettingsOnLaunch = openSettingsOnLaunch,
-                onSettingsOpened = onSettingsOpened,
-                onSignOut = onSignOut
-            )
+        state is AccessGateUiState.Unlocked || isPendingTrial -> {
+            val activeSession = if (state is AccessGateUiState.Unlocked) {
+                state.session
+            } else {
+                activeTrialState!!.toSession()
+            }
+
+            if (isPendingTrial) {
+                LaunchedEffect(activeTrialState?.startedAtMillis) {
+                    onTouchTrialClock()
+                }
+            }
+
+            Column(modifier = Modifier.fillMaxSize()) {
+                AnimatedVisibility(
+                    visible = isPendingTrial,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    PendingActivationTopBanner(
+                        remainingTrialDays = activeLocalTrialDays ?: 0,
+                        onViewRequestStatus = onExitLocalTrialToWaiting
+                    )
+                }
+
+                val graphContainerModifier = if (isPendingTrial) {
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .consumeWindowInsets(WindowInsets.statusBars)
+                } else {
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                }
+
+                Box(modifier = graphContainerModifier) {
+                    RamadanQuizNavGraph(
+                        userAccess = activeSession,
+                        openSettingsOnLaunch = openSettingsOnLaunch,
+                        onSettingsOpened = onSettingsOpened,
+                        onSignOut = onSignOut
+                    )
+                }
+            }
         }
 
         else -> {
+            val waitingRole = (state as? AccessGateUiState.WaitingApproval)
+                ?.activation
+                ?.requestedRole
+                ?: com.example.domain.model.AccessRole.MANAGER
             ActivationScreen(
                 state = state,
                 userEmail = user.email.orEmpty(),
@@ -360,10 +467,62 @@ private fun AccessGateContent(
                     )
                 },
                 activeLocalTrialDays = activeLocalTrialDays,
-                onResumeLocalTrial = onResumeLocalTrial,
+                canStartLocalTrial = canStartLocalTrial,
+                onStartLocalTrialWhilePending = { onStartLocalTrialWhilePending(waitingRole) },
+                onResumeLocalTrial = onResumeLocalTrialWhilePending,
                 onRetry = viewModel::retry,
                 onSignOut = onSignOut
             )
+        }
+    }
+}
+
+@Composable
+private fun PendingActivationTopBanner(
+    remainingTrialDays: Int,
+    onViewRequestStatus: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        shadowElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("pending_activation_top_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.HourglassTop,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "طلب التفعيل قيد انتظار موافقة المالك • التجربة المجانية (متبقي $remainingTrialDays يوم)",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = onViewRequestStatus,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                ),
+                modifier = Modifier.testTag("pending_banner_status_button")
+            ) {
+                Text(
+                    text = "حالة الطلب",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }

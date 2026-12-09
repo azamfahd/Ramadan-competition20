@@ -560,8 +560,9 @@ fun SettingsScreen(
 
                             val pendingUpdate = availableUpdate
                             if (pendingUpdate != null) {
+                                val sizeNote = pendingUpdate.formattedSizeArabic()?.let { " ($it)" }.orEmpty()
                                 Text(
-                                    text = "يتوفر تحديث جديد الآن (v${pendingUpdate.version}) متصل بإصدارات التطبيق الرسمية.",
+                                    text = "يتوفر تحديث جديد الآن (v${pendingUpdate.version}$sizeNote) من إصدارات GitHub الرسمية.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.Bold
