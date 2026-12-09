@@ -76,6 +76,7 @@ import com.example.presentation.common.components.ConfirmDialog
 import com.example.presentation.common.components.ScreenGuideCard
 import com.example.presentation.theme.GoldLuminous
 import com.example.updates.InAppUpdateDialog
+import com.example.updates.InAppUpdateDownloader
 import com.example.updates.ReleaseUpdateMonitor
 import com.example.updates.UpdateCheckResult
 import kotlinx.coroutines.launch
@@ -685,14 +686,7 @@ fun SettingsScreen(
         InAppUpdateDialog(
             release = dialogRelease,
             onUpdateNow = {
-                showManualUpdateDialog = false
-                ReleaseUpdateMonitor.dismissInAppPrompt(context, dialogRelease.fingerprint)
-                val opened = ReleaseUpdateMonitor.openUpdateDownload(context, dialogRelease)
-                if (!opened) {
-                    scope.launch {
-                        snackbar.showSnackbar(context.getString(R.string.in_app_update_download_failed))
-                    }
-                }
+                InAppUpdateDownloader.startDownload(context, dialogRelease)
             },
             onLater = {
                 showManualUpdateDialog = false

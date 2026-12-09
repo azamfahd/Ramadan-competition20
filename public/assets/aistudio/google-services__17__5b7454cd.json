@@ -1,0 +1,55 @@
+{
+  "project_info": {
+    "project_number": "694921646043",
+    "project_id": "ramadan-competition-20",
+    "storage_bucket": "ramadan-competition-20.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:694921646043:android:b12d0505c6d1e88c7f21fe",
+        "android_client_info": {
+          "package_name": "com.aistudio.ramadanquiz.rmdnqz"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "694921646043-3m8srus4iikihibtqm8h3a8b5vudi2fi.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.ramadanquiz.rmdnqz",
+            "certificate_hash": "19e5dcf00f17e0a617f766961d3331884f8aa148"
+          }
+        },
+        {
+          "client_id": "694921646043-fo7eq7rheqfhdljvuk0d94lh8eb6gblg.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.ramadanquiz.rmdnqz",
+            "certificate_hash": "3f183b79bf756bff05ad5977724c5807ec1e4e77"
+          }
+        },
+        {
+          "client_id": "694921646043-um7l0ac6b21uik10eep6v79c0diqq65p.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBjggQUhLdP6le5M3p5vdZ0_Ky5Zf42WTY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "694921646043-um7l0ac6b21uik10eep6v79c0diqq65p.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

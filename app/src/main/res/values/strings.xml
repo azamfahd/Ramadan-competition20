@@ -24,7 +24,14 @@
     <string name="in_app_update_now">تحديث البرنامج الآن</string>
     <string name="in_app_update_later">لاحقاً</string>
     <string name="in_app_update_no_notes">يتضمن هذا الإصدار تحسينات جديدة وإصلاحات للأداء والاستقرار.</string>
-    <string name="in_app_update_download_failed">تعذر فتح رابط التحديث. تأكد من توفر متصفح أو اتصال إنترنت.</string>
+    <string name="in_app_update_download_failed">تعذر تحميل التحديث. تأكد من اتصال الإنترنت وحاول ثانية.</string>
+    <string name="in_app_update_downloading">جارٍ تحميل التحديث…</string>
+    <string name="in_app_update_download_progress">جارٍ التحميل: %1$s من %2$s (%3$d%%)</string>
+    <string name="in_app_update_install_now">تثبيت التحديث الآن</string>
+    <string name="in_app_update_download_completed">اكتمل تنزيل التحديث وهو جاهز للتثبيت المباشر.</string>
+    <string name="in_app_update_permission_required">يلزم تفعيل إذن تثبيت التطبيقات لهذا البرنامج لمرة واحدة لإتمام التحديث مباشرة.</string>
+    <string name="in_app_update_grant_permission">السماح بتثبيت التطبيقات</string>
+    <string name="in_app_update_retry">إعادة محاولة التحميل</string>
     <string name="settings_updates_title">تحديثات البرنامج والإصدار</string>
     <string name="settings_updates_check">التحقق من التحديثات الآن</string>
     <string name="settings_updates_checking">جارٍ التحقق من وجود تحديثات…</string>

@@ -10,11 +10,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Quiz
@@ -79,6 +82,7 @@ import com.example.presentation.theme.GoldLuminous
 
 @Composable
 fun HomeScreen(
+    onOpenDrawer: () -> Unit = {},
     onTeams: () -> Unit,
     onQuestions: () -> Unit,
     onDays: () -> Unit,
@@ -116,16 +120,78 @@ fun HomeScreen(
     }
 
     Box(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .displayCutoutPadding(),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 720.dp),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Top Bar with Drawer Menu Button & App Title
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            IconButton(
+                                onClick = onOpenDrawer,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_drawer_menu_button")
+                            ) {
+                                Icon(Icons.Filled.Menu, contentDescription = "القائمة الجانبية")
+                            }
+                            Column {
+                                Text(
+                                    text = state.settings.competitionName.ifBlank { "المسابقة الرمضانية" },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = state.settings.organizerName.ifBlank { "لوحة التحكم الرئيسية" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (userAccess.uid != "preview" && userAccess.role.canOperateOwnerConsole && userAccess.pendingRequestsCount > 0) {
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.clickable { onOwnerAdmin() }
+                            ) {
+                                Text(
+                                    text = "طلبات (${userAccess.pendingRequestsCount})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (userAccess.uid != "preview") {
                 item {
                     RoleSessionHeaderCard(
@@ -198,33 +264,17 @@ fun HomeScreen(
                     )
                 }
 
+                // Group 2: Administration & Setup (الإدارة والإعداد الشامل)
                 item {
                     Text(
-                        text = "إدارة المسابقة",
+                        text = "⚙️ الإدارة والإعداد الشامل",
                         style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
-                }
-            } else {
-                item {
-                    LiveScoreboardCard(
-                        teams = state.teams,
-                        onViewLeaderboard = onLeaderboard
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
                     )
                 }
 
-                item {
-                    ParticipantRoleDashboard(
-                        userAccess = userAccess,
-                        onAudienceDisplay = onAudienceDisplay,
-                        onTeamClient = onTeamClient,
-                        onLeaderboard = onLeaderboard,
-                        onCompetitionGuide = onCompetitionGuide
-                    )
-                }
-            }
-
-            if (userAccess.role.canManageCompetition) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
@@ -264,20 +314,6 @@ fun HomeScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             DashboardTile(
-                                title = "لوحة الصدارة",
-                                subtitle = "ترتيب الفرق والأفراد",
-                                icon = Icons.Filled.EmojiEvents,
-                                accent = MaterialTheme.colorScheme.secondary,
-                                onClick = onLeaderboard,
-                                testTag = "home_leaderboard_tile",
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            DashboardTile(
                                 title = "المخطط الشهري",
                                 subtitle = "توزيع أسئلة 30 يوماً",
                                 icon = Icons.Filled.EventNote,
@@ -286,16 +322,60 @@ fun HomeScreen(
                                 testTag = "home_planner_tile",
                                 modifier = Modifier.weight(1f)
                             )
-                            DashboardTile(
-                                title = "الإحصائيات والتقارير",
-                                subtitle = "الرسوم البيانية والتحليل",
-                                icon = Icons.Filled.BarChart,
-                                accent = MaterialTheme.colorScheme.tertiary,
-                                onClick = onAnalytics,
-                                testTag = "home_analytics_tile",
-                                modifier = Modifier.weight(1f)
-                            )
                         }
+                    }
+                }
+
+                // Group 3: Results & Reports (النتائج والصدارة والتقارير)
+                item {
+                    Text(
+                        text = "📊 النتائج والصدارة والتقارير",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                    )
+                }
+
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        DashboardTile(
+                            title = "لوحة الصدارة",
+                            subtitle = "ترتيب الفرق والأفراد",
+                            icon = Icons.Filled.EmojiEvents,
+                            accent = MaterialTheme.colorScheme.secondary,
+                            onClick = onLeaderboard,
+                            testTag = "home_leaderboard_tile",
+                            modifier = Modifier.weight(1f)
+                        )
+                        DashboardTile(
+                            title = "الإحصائيات والتقارير",
+                            subtitle = "الرسوم البيانية والتحليل",
+                            icon = Icons.Filled.BarChart,
+                            accent = MaterialTheme.colorScheme.tertiary,
+                            onClick = onAnalytics,
+                            testTag = "home_analytics_tile",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // Group 4: Network & Displays (الشبكة والعرض الميداني)
+                item {
+                    Text(
+                        text = "🌐 الشبكة والعرض الميداني",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                    )
+                }
+
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         DashboardTile(
                             title = "شاشة العرض الجماهيري",
                             subtitle = "عرض مباشر متزامن للجمهور والشاشات الخارجية",
@@ -328,29 +408,43 @@ fun HomeScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            DashboardTile(
-                                title = "ترتيب وتخصيص الفقرات",
-                                subtitle = "الترتيب، فردي/جماعي، النقاط",
-                                icon = Icons.Filled.Tune,
-                                accent = MaterialTheme.colorScheme.primary,
-                                onClick = onSectionConfig,
-                                testTag = "home_section_config_tile",
-                                modifier = Modifier.weight(1f)
-                            )
-                            DashboardTile(
-                                title = "دليل المسابقة والشروط",
-                                subtitle = "شرح الفقرات والنظام الكامل",
-                                icon = Icons.Filled.MenuBook,
-                                accent = MaterialTheme.colorScheme.secondary,
-                                onClick = onCompetitionGuide,
-                                testTag = "home_guide_tile",
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                    }
+                }
+
+                // Group 5: Customization & System (التخصيص والنظام والدليل)
+                item {
+                    Text(
+                        text = "🛠️ التخصيص والنظام والدليل",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                    )
+                }
+
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        DashboardTile(
+                            title = "تخصيص الفقرات",
+                            subtitle = "الترتيب، فردي/جماعي، النقاط",
+                            icon = Icons.Filled.Tune,
+                            accent = MaterialTheme.colorScheme.primary,
+                            onClick = onSectionConfig,
+                            testTag = "home_section_config_tile",
+                            modifier = Modifier.weight(1f)
+                        )
+                        DashboardTile(
+                            title = "دليل المسابقة",
+                            subtitle = "شرح الفقرات والشروط",
+                            icon = Icons.Filled.MenuBook,
+                            accent = MaterialTheme.colorScheme.secondary,
+                            onClick = onCompetitionGuide,
+                            testTag = "home_guide_tile",
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
 

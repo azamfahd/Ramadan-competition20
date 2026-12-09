@@ -3,4 +3,6 @@
     <external-files-path name="exports" path="exports/" />
     <cache-path name="cache_exports" path="exports/" />
     <files-path name="internal_exports" path="exports/" />
+    <cache-path name="updates" path="updates/" />
+    <files-path name="internal_updates" path="updates/" />
 </paths>

@@ -132,4 +132,15 @@ class ReleaseVersionComparatorTest {
         assertEquals("512 كيلوبايت", formatApkSizeArabic(512L * 1024L))
         assertNull(formatApkSizeArabic(0L))
     }
+
+    @Test
+    fun verifiesInAppUpdateDownloaderSetup() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val updatesDir = InAppUpdateDownloader.getUpdatesDir(context)
+        assertTrue(updatesDir.exists())
+        assertEquals("updates", updatesDir.name)
+
+        // Initially idle
+        assertEquals(InAppDownloadStatus.Idle, InAppUpdateDownloader.downloadStatusFlow.value)
+    }
 }
