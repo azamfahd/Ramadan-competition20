@@ -60,11 +60,29 @@ data class Day(
     val finishedAt: Long? = null
 )
 
+enum class SectionParticipationMode(val labelAr: String) {
+    COLLECTIVE("جماعية"),
+    INDIVIDUAL("فردية"),
+    HYBRID("متنوعة (جماعية وفردية)");
+
+    companion object {
+        fun fromDb(raw: String?): SectionParticipationMode =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: COLLECTIVE
+    }
+}
+
 data class Section(
     val id: Int,
     val name: String,
     val description: String,
-    val type: SectionType
+    val type: SectionType,
+    val sortOrder: Int = id,
+    val isEnabled: Boolean = true,
+    val participationMode: SectionParticipationMode = SectionParticipationMode.COLLECTIVE,
+    val correctPoints: Int = 1,
+    val wrongPenalty: Int = -1,
+    val guideText: String = "",
+    val requirementsText: String = ""
 )
 
 data class Axis(
@@ -240,7 +258,7 @@ data class AnalyticsSummary(
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val isDarkTheme: Boolean = false,
-    val contestantCount: Int = 12,
+    val contestantCount: Int = 14,
     val soundEnabled: Boolean = true,
     val defaultTimerSeconds: Int = 30,
     val competitionName: String = "المسابقة الرمضانية",

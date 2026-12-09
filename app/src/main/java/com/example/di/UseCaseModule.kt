@@ -27,11 +27,15 @@ import com.example.domain.usecase.session.GetAnswersForDayUseCase
 import com.example.domain.usecase.session.GetDayUseCase
 import com.example.domain.usecase.session.GetDaysUseCase
 import com.example.domain.usecase.session.GetSectionsUseCase
+import com.example.domain.usecase.session.ReorderSectionsUseCase
+import com.example.domain.usecase.session.ResetSectionsToDefaultUseCase
 import com.example.domain.usecase.session.StartDayUseCase
 import com.example.domain.usecase.session.SubmitAnswerUseCase
 import com.example.domain.usecase.session.SubmitSection3AnswerUseCase
 import com.example.domain.usecase.session.SubmitSection4AnswerUseCase
+import com.example.domain.usecase.session.SubmitSection4RoundUseCase
 import com.example.domain.usecase.session.SubmitSection5BatchUseCase
+import com.example.domain.usecase.session.SubmitSection6CustomResultUseCase
 import com.example.domain.usecase.session.SubmitSection6ResultUseCase
 import com.example.domain.usecase.session.SubmitSection7ResultUseCase
 import com.example.domain.usecase.session.SubmitSection8QuranResultUseCase
@@ -41,6 +45,7 @@ import com.example.domain.usecase.session.SubmitSessionAnswerUseCase
 import com.example.domain.usecase.session.UndoLastActionUseCase
 import com.example.domain.usecase.session.UndoLastAnswerUseCase
 import com.example.domain.usecase.session.UpdateCurrentSectionUseCase
+import com.example.domain.usecase.session.UpdateSectionUseCase
 import com.example.domain.usecase.session.UpdateSessionAxisUseCase
 import com.example.domain.usecase.settings.GetSettingsUseCase
 import com.example.domain.usecase.settings.ResetSessionDataUseCase
@@ -74,6 +79,9 @@ class UseCaseModule(repos: RepositoryModule) {
     val getDays = GetDaysUseCase(repos.dayRepository)
     val getDay = GetDayUseCase(repos.dayRepository)
     val getSections = GetSectionsUseCase(repos.dayRepository)
+    val updateSection = UpdateSectionUseCase(repos.dayRepository)
+    val reorderSections = ReorderSectionsUseCase(repos.dayRepository)
+    val resetSectionsToDefault = ResetSectionsToDefaultUseCase(repos.dayRepository)
     val startDay = StartDayUseCase(repos.dayRepository)
     val finishDay = FinishDayUseCase(repos.dayRepository)
     val updateCurrentSection = UpdateCurrentSectionUseCase(repos.dayRepository)
@@ -82,8 +90,10 @@ class UseCaseModule(repos: RepositoryModule) {
     val submitSessionAnswer = SubmitSessionAnswerUseCase(repos.sessionRepository)
     val submitSection3 = SubmitSection3AnswerUseCase(repos.sessionRepository)
     val submitSection4 = SubmitSection4AnswerUseCase(repos.sessionRepository)
+    val submitSection4Round = SubmitSection4RoundUseCase(repos.sessionRepository)
     val submitSection5 = SubmitSection5BatchUseCase(repos.sessionRepository)
     val submitSection6 = SubmitSection6ResultUseCase(repos.sessionRepository)
+    val submitSection6Custom = SubmitSection6CustomResultUseCase(repos.sessionRepository)
     val submitSection7 = SubmitSection7ResultUseCase(repos.sessionRepository)
     val submitSection8Quran = SubmitSection8QuranResultUseCase(repos.sessionRepository)
     val submitSection8Transfer = SubmitSection8TransferUseCase(repos.sessionRepository)

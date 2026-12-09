@@ -58,6 +58,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.RamadanQuizApp
 import com.example.data.network.LanSessionManager
 import com.example.presentation.common.components.AppTopBar
+import com.example.presentation.common.components.ScreenGuideCard
+import com.example.presentation.common.components.ScreenHelpIconButton
 import com.example.presentation.theme.ErrorCrimson
 import com.example.presentation.theme.SuccessGreen
 import kotlinx.coroutines.launch
@@ -119,6 +121,16 @@ fun LanHubScreen(
                 title = "غرفة البث وفرق الشبكة (LAN)",
                 onBack = onBackClick,
                 actions = {
+                    ScreenHelpIconButton(
+                        title = "كيف يعمل البث للمتسابقين والمشاهدين؟",
+                        description = "يعمل البث المحلي عبر شبكة Wi-Fi أو نقطة الاتصال الشخصية بدون الحاجة للإنترنت:",
+                        bullets = listOf(
+                            "1) مدير المسابقة: يشغّل الخادم المحلي هنا ثم يبدأ الجلسة لإظهار الأسئلة والتحكم بالوقت والنقاط.",
+                            "2) المشاهدون والتلفاز (TV): يفتحون رابط التلفاز في متصفح الشاشة لعرض السؤال والعداد والنتائج دون كشف الإجابة.",
+                            "3) المتسابقون ورؤساء الفرق: يفتحون رابط الفرق أو شاشة رئيس الفريق داخل التطبيق مع رمز PIN لإرسال الجرس والإجابة."
+                        ),
+                        testTag = "lan_help_button"
+                    )
                     IconButton(
                         onClick = { sessionManager.refreshLocalIp() },
                         modifier = Modifier
@@ -145,6 +157,17 @@ fun LanHubScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                item {
+                    ScreenGuideCard(
+                        title = "الفرق بين مدير المسابقة وشاشة الجمهور والفرق",
+                        summary = "جهاز المدير يبث السؤال والنتائج لحظياً عبر Wi-Fi؛ شاشة الجمهور تعرض السؤال دون الإجابة، وهواتف الفرق ترسل جرس السرعة والإجابات.",
+                        bullets = listOf(
+                            "شغّل البث المحلي أولاً، ثم شارك رابط التلفاز مع شاشة العرض ورابط الفرق + رمز PIN مع رؤساء الفريقين.",
+                            "يمكن لمتابعي المسابقة عبر السحابة أيضاً متابعة شاشة العرض من أجهزتهم."
+                        )
+                    )
+                }
+
                 item {
                     Card(
                         colors = CardDefaults.cardColors(

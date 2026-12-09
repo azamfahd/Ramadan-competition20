@@ -13,4 +13,7 @@ interface DayRepository {
     suspend fun updateDayStatus(dayId: Int, status: DayStatus)
     suspend fun updateCurrentSection(dayId: Int, section: Int)
     suspend fun updateSessionAxis(dayId: Int, axisId: Int?)
+    suspend fun updateSection(section: Section)
+    suspend fun reorderSections(orderedIds: List<Int>)
+    suspend fun resetSectionsToDefault()
 }

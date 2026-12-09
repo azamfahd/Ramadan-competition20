@@ -55,6 +55,7 @@ import com.example.presentation.theme.SuccessGreen
 fun Section8View(
     state: Section8State,
     isBusy: Boolean,
+    nextSectionLabel: String = "التالية",
     onSelectQuestion: (Question) -> Unit,
     onSubmitTeam: (teamId: Int, isCorrect: Boolean, pointsAwarded: Int) -> Unit,
     onTransferPoints: (fromTeamId: Int, toTeamId: Int, points: Int, reason: String) -> Unit,
@@ -85,7 +86,7 @@ fun Section8View(
                 tint = MaterialTheme.colorScheme.primary
             )
             Text(
-                text = "الفقرة 8 — الفقرة القرآنية الجماعية",
+                text = state.sectionConfig?.name ?: "الفقرة 8 — السؤال الجماعي القرآني",
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -299,7 +300,7 @@ fun Section8View(
                     .height(52.dp)
                     .testTag("s8_next_button")
             ) {
-                Text("الانتقال إلى الفقرة 9 (الختامية) ←")
+                Text("التالي ← $nextSectionLabel")
             }
         } else {
             OutlinedButton(
@@ -309,7 +310,7 @@ fun Section8View(
                     .height(48.dp)
                     .testTag("s8_skip_button")
             ) {
-                Text("تخطي / متابعة للفقرة 9 ←")
+                Text("تخطي / متابعة ← $nextSectionLabel")
             }
         }
     }

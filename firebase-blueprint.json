@@ -1,0 +1,147 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Delegated administrator record managed by the app owner.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator."
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified Google account email."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the administrator."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "email", "createdAt"]
+    },
+    "UserActivation": {
+      "title": "UserActivation",
+      "description": "User activation request, assigned competition role, and subscription validity managed by the app owner.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the requesting user."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Full name or display name of the user."
+        },
+        "email": {
+          "type": "string",
+          "description": "Google account email of the user."
+        },
+        "organizationName": {
+          "type": "string",
+          "description": "Competition, team, or organization name."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional note from the user to the owner."
+        },
+        "requestedRole": {
+          "type": "string",
+          "enum": ["MANAGER", "TEAM_LEADER", "CONTESTANT"],
+          "description": "Role requested by the user."
+        },
+        "approvedRole": {
+          "type": "string",
+          "enum": ["NONE", "OWNER", "MANAGER", "TEAM_LEADER", "CONTESTANT"],
+          "description": "Role granted by the owner upon activation."
+        },
+        "requestedPlan": {
+          "type": "string",
+          "enum": ["TRIAL_3_DAYS", "ONE_MONTH", "SIX_MONTHS", "ONE_YEAR", "TWO_YEARS", "LIFETIME"],
+          "description": "Subscription plan or 3-day free trial requested by the user."
+        },
+        "requestedDays": {
+          "type": "integer",
+          "description": "Duration in days corresponding to the requested plan."
+        },
+        "approvedDays": {
+          "type": "integer",
+          "description": "Approved duration in days granted by the owner."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REJECTED", "SUSPENDED"],
+          "description": "Current activation status."
+        },
+        "rejectionReason": {
+          "type": "string",
+          "description": "Optional reason provided by the owner if rejected or suspended."
+        },
+        "usedTrial": {
+          "type": "boolean",
+          "description": "True once the account has claimed its one-time 3-day free trial."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp via FieldValue.serverTimestamp()."
+        },
+        "activatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when approved via FieldValue.serverTimestamp()."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Subscription expiration timestamp (omitted for lifetime plans)."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "email",
+        "organizationName",
+        "note",
+        "requestedRole",
+        "approvedRole",
+        "requestedPlan",
+        "requestedDays",
+        "approvedDays",
+        "status",
+        "rejectionReason",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AdminRecord"
+      },
+      "description": "Delegated admin access records."
+    },
+    "/activations/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserActivation"
+      },
+      "description": "Activation requests, granted roles, and subscription durations per user."
+    }
+  }
+}

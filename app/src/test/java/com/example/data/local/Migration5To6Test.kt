@@ -105,9 +105,9 @@ class Migration5To6Test {
             assertFalse(q1.isArchived)
 
             val sections = migratedDb.sectionDao().observeAll().first()
-            assertEquals("السؤال المشترك والسرعة", sections.first { it.id == 7 }.name)
-            assertEquals("الفقرة القرآنية", sections.first { it.id == 8 }.name)
-            assertEquals("الفقرة الختامية المفتوحة", sections.first { it.id == 9 }.name)
+            assertEquals("السؤال المشترك", sections.first { it.id == 7 }.name)
+            assertEquals("السؤال الجماعي القرآني", sections.first { it.id == 8 }.name)
+            assertEquals("السؤال الختامي المفتوح", sections.first { it.id == 9 }.name)
 
             migratedDb.dayDao().insertAll(listOf(DayEntity(id = 1, title = "اليوم 1")))
             migratedDb.questionAssignmentDao().insert(

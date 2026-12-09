@@ -15,13 +15,18 @@ import com.example.data.repository.DayRepositoryImpl
 import com.example.data.repository.SessionRepositoryImpl
 import com.example.data.scoring.ScoreEngineImpl
 import com.example.domain.model.DayStatus
+import com.example.domain.model.SectionParticipationMode
 import com.example.domain.usecase.session.FinishDayUseCase
 import com.example.domain.usecase.session.GetAnswersForDayUseCase
 import com.example.domain.usecase.session.GetDayUseCase
+import com.example.domain.usecase.session.GetSectionsUseCase
+import com.example.domain.usecase.session.ReorderSectionsUseCase
+import com.example.domain.usecase.session.ResetSectionsToDefaultUseCase
 import com.example.domain.usecase.session.StartDayUseCase
 import com.example.domain.usecase.session.SubmitSessionAnswerUseCase
 import com.example.domain.usecase.session.UndoLastAnswerUseCase
 import com.example.domain.usecase.session.UpdateCurrentSectionUseCase
+import com.example.domain.usecase.session.UpdateSectionUseCase
 import com.example.domain.usecase.session.UpdateSessionAxisUseCase
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -198,5 +203,57 @@ class SessionWizardFlowTest {
 
         val day = getDay(1).first()!!
         assertEquals(DayStatus.COMPLETED, day.status)
+    }
+
+    @Test
+    fun `submitSessionAnswer supports zero penalty for letter questions and undo`() = runTest {
+        startDay(1).getOrThrow()
+        val answerId = submitSessionAnswer(
+            dayId = 1,
+            sectionId = 2,
+            questionId = 2,
+            contestantId = 1,
+            teamId = 1,
+            isCorrect = false,
+            pointsOverride = 1,
+            penaltyOverride = 0
+        ).getOrThrow()
+
+        assertEquals(0, db.teamDao().getById(1)!!.totalPoints)
+        assertEquals(0, db.contestantDao().getById(1)!!.totalPoints)
+        assertEquals(1, getAnswersForDay(1).first().count { it.id == answerId })
+
+        val undoneSection = undoLastAnswer(1).getOrThrow()
+        assertEquals(2, undoneSection)
+        assertTrue(getAnswersForDay(1).first().isEmpty())
+    }
+
+    @Test
+    fun `reorder update and reset sections persist sorted order and participation modes`() = runTest {
+        val getSections = GetSectionsUseCase(dayRepository)
+        val reorderSections = ReorderSectionsUseCase(dayRepository)
+        val updateSection = UpdateSectionUseCase(dayRepository)
+        val resetSections = ResetSectionsToDefaultUseCase(dayRepository)
+
+        reorderSections(listOf(2, 1)).getOrThrow()
+        var sections = getSections().first()
+        assertEquals(2, sections.first().id)
+        assertEquals(1, sections.first().sortOrder)
+
+        // Disable section 2 and verify startDay picks first enabled section (section 1)
+        val updatedSec2 = sections.first { it.id == 2 }.copy(
+            isEnabled = false,
+            participationMode = SectionParticipationMode.COLLECTIVE
+        )
+        updateSection(updatedSec2).getOrThrow()
+        startDay(1).getOrThrow()
+        assertEquals(1, getDay(1).first()!!.currentSection)
+
+        // Reset restores Hamza Al-Fuhaidi defaults (all 9 sections)
+        resetSections().getOrThrow()
+        sections = getSections().first()
+        assertEquals(9, sections.size)
+        assertEquals(1, sections.first().id)
+        assertEquals(SectionParticipationMode.INDIVIDUAL, sections.first { it.id == 2 }.participationMode)
     }
 }

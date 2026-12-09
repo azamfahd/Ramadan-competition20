@@ -51,8 +51,13 @@ sealed class Screen(val route: String) {
     data object Analytics : Screen("results/analytics")
     data object Export : Screen("results/export")
 
-    // الإعدادات والنسخ الاحتياطي وسجل التدقيق
+    // الإعدادات والنسخ الاحتياطي وسجل التدقيق والدليل
     data object Settings : Screen("settings")
+    data object SectionConfig : Screen("settings/sections")
+    data object CompetitionGuide : Screen("settings/guide")
     data object Backup : Screen("settings/backup")
     data object AuditLog : Screen("settings/audit")
+
+    // لوحة تحكم المالك
+    data object OwnerAdmin : Screen("owner/admin")
 }

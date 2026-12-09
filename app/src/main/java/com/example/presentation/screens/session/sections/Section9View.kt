@@ -56,8 +56,11 @@ import kotlin.math.roundToInt
 fun Section9View(
     state: Section9State,
     isBusy: Boolean,
+    hasNextSection: Boolean = false,
+    nextSectionLabel: String = "التالية",
     onSelectQuestion: (Question) -> Unit,
     onSubmitTeam: (teamId: Int, isCorrect: Boolean, pointsAwarded: Int, notes: String) -> Unit,
+    onNext: () -> Unit = {},
     onFinishDay: () -> Unit
 ) {
     var showReference by remember { mutableStateOf(false) }
@@ -81,7 +84,7 @@ fun Section9View(
                 tint = MaterialTheme.colorScheme.secondary
             )
             Text(
-                text = "الفقرة 9 — الختامية المفتوحة",
+                text = state.sectionConfig?.name ?: "السؤال الختامي المفتوح",
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -201,17 +204,17 @@ fun Section9View(
 
         Spacer(modifier = Modifier.height(6.dp))
         Button(
-            onClick = onFinishDay,
+            onClick = if (hasNextSection) onNext else onFinishDay,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(54.dp)
                 .testTag("s9_finish_day_button")
         ) {
             Text(
-                text = if (state.teamAEvaluated && state.teamBEvaluated) {
-                    "إنهاء اليوم وعرض الملخص الختامي"
-                } else {
-                    "إنهاء اليوم والملخص"
+                text = when {
+                    hasNextSection -> "التالي ← $nextSectionLabel"
+                    state.teamAEvaluated && state.teamBEvaluated -> "إنهاء اليوم وعرض الملخص الختامي"
+                    else -> "إنهاء اليوم والملخص"
                 },
                 style = MaterialTheme.typography.labelLarge
             )

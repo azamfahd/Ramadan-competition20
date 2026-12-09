@@ -1,10 +1,14 @@
 package com.example.di
 
 import android.content.Context
+import com.example.R
 import com.example.data.audio.QuizAudioPlayer
 import com.example.data.network.LanClientRepository
 import com.example.data.network.LanSessionManager
+import com.example.data.preferences.LocalTrialManager
+import com.example.data.repository.ActivationRepository
 import com.example.presentation.screens.display.AudienceDisplayStateHolder
+import com.google.firebase.firestore.FirebaseFirestore
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -15,6 +19,15 @@ class AppContainer(context: Context) {
     val audienceDisplayHolder = AudienceDisplayStateHolder()
     private val quizAudioPlayerLazy = lazy { QuizAudioPlayer() }
     val quizAudioPlayer: QuizAudioPlayer by quizAudioPlayerLazy
+    val localTrialManager: LocalTrialManager by lazy { LocalTrialManager(appContext) }
+
+    val firestore: FirebaseFirestore by lazy {
+        FirebaseFirestore.getInstance(appContext.getString(R.string.firestore_database_id))
+    }
+
+    val activationRepository: ActivationRepository by lazy {
+        ActivationRepository(firestore)
+    }
 
     private val lanSessionManagerLazy = lazy {
         LanSessionManager(

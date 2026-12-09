@@ -89,11 +89,64 @@ object Migrations {
         }
     }
 
+    val MIGRATION_6_7 = object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE sections ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 1")
+            db.execSQL("UPDATE sections SET sort_order = id")
+            db.execSQL("ALTER TABLE sections ADD COLUMN is_enabled INTEGER NOT NULL DEFAULT 1")
+            db.execSQL("ALTER TABLE sections ADD COLUMN participation_mode TEXT NOT NULL DEFAULT 'COLLECTIVE'")
+            db.execSQL("ALTER TABLE sections ADD COLUMN correct_points INTEGER NOT NULL DEFAULT 1")
+            db.execSQL("ALTER TABLE sections ADD COLUMN wrong_penalty INTEGER NOT NULL DEFAULT -1")
+            db.execSQL("ALTER TABLE sections ADD COLUMN guide_text TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE sections ADD COLUMN requirements_text TEXT NOT NULL DEFAULT ''")
+
+            com.example.domain.model.SectionDefaults.defaultSections.forEach { sec ->
+                db.execSQL(
+                    """
+                    UPDATE sections SET
+                        name = ?,
+                        description = ?,
+                        type = ?,
+                        sort_order = ?,
+                        is_enabled = ?,
+                        participation_mode = ?,
+                        correct_points = ?,
+                        wrong_penalty = ?,
+                        guide_text = ?,
+                        requirements_text = ?
+                    WHERE id = ?
+                    """.trimIndent(),
+                    arrayOf<Any>(
+                        sec.name,
+                        sec.description,
+                        sec.type.name,
+                        sec.sortOrder,
+                        if (sec.isEnabled) 1 else 0,
+                        sec.participationMode.name,
+                        sec.correctPoints,
+                        sec.wrongPenalty,
+                        sec.guideText,
+                        sec.requirementsText,
+                        sec.id
+                    )
+                )
+            }
+
+            com.example.domain.model.SectionDefaults.section1Themes.forEach { themeName ->
+                db.execSQL(
+                    "INSERT INTO axes (name, section_id) SELECT ?, 1 WHERE NOT EXISTS (SELECT 1 FROM axes WHERE section_id = 1 AND name = ?)",
+                    arrayOf<Any>(themeName, themeName)
+                )
+            }
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
         MIGRATION_3_4,
         MIGRATION_4_5,
-        MIGRATION_5_6
+        MIGRATION_5_6,
+        MIGRATION_6_7
     )
 }

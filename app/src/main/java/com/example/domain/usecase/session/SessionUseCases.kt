@@ -12,6 +12,7 @@ import com.example.domain.repository.SessionRepository
 import com.example.domain.scoring.ScoreEngine
 import com.example.domain.scoring.ScoringRules
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 class GetDaysUseCase(
     private val dayRepository: DayRepository
@@ -37,8 +38,12 @@ class StartDayUseCase(
     suspend operator fun invoke(dayId: Int): Result<Unit> = runCatching {
         val day = dayRepository.getDay(dayId) ?: error("اليوم غير موجود")
         if (day.status == DayStatus.PENDING) {
+            val firstSectionId = dayRepository.observeSections().first()
+                .filter { it.isEnabled }
+                .sortedBy { it.sortOrder }
+                .firstOrNull()?.id ?: 1
             dayRepository.updateDayStatus(dayId, DayStatus.IN_PROGRESS)
-            dayRepository.updateCurrentSection(dayId, 1)
+            dayRepository.updateCurrentSection(dayId, firstSectionId)
         }
     }
 }
@@ -83,14 +88,20 @@ class SubmitSessionAnswerUseCase(
         questionId: Int,
         contestantId: Int?,
         teamId: Int?,
-        isCorrect: Boolean
+        isCorrect: Boolean,
+        pointsOverride: Int? = null,
+        penaltyOverride: Int? = null,
+        customReason: String? = null
     ): Result<Long> = runCatching {
-        val (correctPts, wrongPts) = when (sectionId) {
+        val (defaultCorrect, defaultWrong) = when (sectionId) {
             1 -> ScoringRules.S1_CORRECT_CONTESTANT to ScoringRules.S1_WRONG_CONTESTANT
             2 -> ScoringRules.S2_CORRECT_CONTESTANT to ScoringRules.S2_WRONG_CONTESTANT
             else -> 1 to -1
         }
-        val reason = if (isCorrect) "إجابة صحيحة - فقرة $sectionId" else "إجابة خاطئة - فقرة $sectionId"
+        val correctPts = (pointsOverride ?: defaultCorrect).coerceAtLeast(0)
+        val wrongPts = penaltyOverride ?: defaultWrong
+        val reason = customReason?.takeIf { it.isNotBlank() }
+            ?: if (isCorrect) "إجابة صحيحة - فقرة $sectionId" else "إجابة خاطئة - فقرة $sectionId"
         sessionRepository.submitAnswerWithScore(
             dayId = dayId,
             sectionId = sectionId,
@@ -179,6 +190,28 @@ class SubmitSection4AnswerUseCase(
     }
 }
 
+class SubmitSection4RoundUseCase(
+    private val sessionRepository: SessionRepository
+) {
+    suspend operator fun invoke(
+        dayId: Int,
+        questionId: Int,
+        teamId: Int,
+        isCorrect: Boolean,
+        correctPoints: Int = ScoringRules.S4_ROUND_CORRECT,
+        wrongPenalty: Int = ScoringRules.S4_ROUND_WRONG
+    ): Result<Long> = runCatching {
+        sessionRepository.submitSection4Round(
+            dayId = dayId,
+            questionId = questionId,
+            teamId = teamId,
+            isCorrect = isCorrect,
+            correctPoints = correctPoints,
+            wrongPenalty = wrongPenalty
+        )
+    }
+}
+
 /**
  * الفقرة 5 — صح/خطأ:
  * دفعة واحدة لكل فريق (+1 لكل إجابة صحيحة بدون خصم).
@@ -189,12 +222,14 @@ class SubmitSection5BatchUseCase(
     suspend operator fun invoke(
         dayId: Int,
         teamId: Int,
-        answers: Map<Int, Boolean>
+        answers: Map<Int, Boolean>,
+        contestantId: Int? = null
     ): Result<Int> = runCatching {
         sessionRepository.submitSection5Batch(
             dayId = dayId,
             teamId = teamId,
-            answers = answers
+            answers = answers,
+            contestantId = contestantId
         )
     }
 }
@@ -224,5 +259,60 @@ class SubmitSection6ResultUseCase(
             secondTeamId = secondTeamId,
             secondCorrect = secondCorrect
         )
+    }
+}
+
+/**
+ * الفقرة 6 المرنة حسب الخطة:
+ * نقاط حسب عدد الإجابات الصحيحة (0..5) + مكافأة أسبقية (+1) لأول ورقة إن أجابت الكل صح.
+ */
+class SubmitSection6CustomResultUseCase(
+    private val sessionRepository: SessionRepository
+) {
+    suspend operator fun invoke(
+        dayId: Int,
+        questionId: Int,
+        firstTeamId: Int,
+        firstPoints: Int,
+        firstAllCorrectBonus: Boolean,
+        secondTeamId: Int,
+        secondPoints: Int,
+        secondAllCorrectBonus: Boolean
+    ): Result<Unit> = runCatching {
+        sessionRepository.submitSection6CustomResult(
+            dayId = dayId,
+            questionId = questionId,
+            firstTeamId = firstTeamId,
+            firstPoints = firstPoints,
+            firstAllCorrectBonus = firstAllCorrectBonus,
+            secondTeamId = secondTeamId,
+            secondPoints = secondPoints,
+            secondAllCorrectBonus = secondAllCorrectBonus
+        )
+    }
+}
+
+class UpdateSectionUseCase(
+    private val dayRepository: DayRepository
+) {
+    suspend operator fun invoke(section: Section): Result<Unit> = runCatching {
+        require(section.name.isNotBlank()) { "اسم الفقرة لا يمكن أن يكون فارغاً" }
+        dayRepository.updateSection(section)
+    }
+}
+
+class ReorderSectionsUseCase(
+    private val dayRepository: DayRepository
+) {
+    suspend operator fun invoke(orderedIds: List<Int>): Result<Unit> = runCatching {
+        dayRepository.reorderSections(orderedIds)
+    }
+}
+
+class ResetSectionsToDefaultUseCase(
+    private val dayRepository: DayRepository
+) {
+    suspend operator fun invoke(): Result<Unit> = runCatching {
+        dayRepository.resetSectionsToDefault()
     }
 }

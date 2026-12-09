@@ -15,13 +15,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -31,10 +38,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -43,25 +52,40 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.preferences.LocalTrialState
 import com.example.di.appViewModel
 import com.example.domain.model.ThemeMode
+import com.example.domain.model.UserAccessSession
+import com.example.presentation.auth.GoogleAuthHelper
+import com.example.presentation.auth.GoogleContinueButton
 import com.example.presentation.common.components.AppTopBar
 import com.example.presentation.common.components.ConfirmDialog
+import com.example.presentation.common.components.ScreenGuideCard
+import com.example.presentation.theme.GoldLuminous
+import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
+    onSectionConfigClick: () -> Unit = {},
+    onGuideClick: () -> Unit = {},
     onBackupClick: () -> Unit = {},
     onExportClick: () -> Unit = {},
     onAuditLogClick: () -> Unit = {},
     onAnalyticsClick: () -> Unit = {},
+    onOwnerAdminClick: () -> Unit = {},
+    onBeforeGoogleSignIn: () -> Unit = {},
+    onSignOut: () -> Unit = {},
+    userAccess: UserAccessSession = UserAccessSession.previewManager(),
     viewModel: SettingsViewModel = appViewModel {
         SettingsViewModel(
             getSettings = it.useCases.getSettings,
@@ -70,9 +94,13 @@ fun SettingsScreen(
         )
     }
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var showResetDialog by remember { mutableStateOf(false) }
+    var isGoogleLoading by remember { mutableStateOf(false) }
+    var googleError by remember { mutableStateOf<String?>(null) }
 
     var compName by remember(settings.competitionName) { mutableStateOf(settings.competitionName) }
     var organizerName by remember(settings.organizerName) { mutableStateOf(settings.organizerName) }
@@ -104,6 +132,40 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (userAccess.uid != "preview") {
+                    item {
+                        SettingsAccountAccessCard(
+                            userAccess = userAccess,
+                            isGoogleLoading = isGoogleLoading,
+                            googleError = googleError,
+                            onGoogleSignInClick = {
+                                googleError = null
+                                onBeforeGoogleSignIn()
+                                scope.launch {
+                                    GoogleAuthHelper.onGoogleSignInClicked(
+                                        context = context,
+                                        onLoading = { isGoogleLoading = it },
+                                        onError = { googleError = it }
+                                    )
+                                }
+                            },
+                            onOwnerAdminClick = onOwnerAdminClick,
+                            onRequestActivationClick = onSignOut
+                        )
+                    }
+                }
+
+                item {
+                    ScreenGuideCard(
+                        title = "إعدادات وهوية المسابقة",
+                        summary = "عدّل اسم المسابقة واسم المنظّم والسنة الهجرية، أو نظّم ترتيب الفقرات ونمط مشاركتها (جماعية/فردية).",
+                        bullets = listOf(
+                            "تظهر بيانات المسابقة فوراً في الشاشة الرئيسية وشاشة العرض الجماهيري والتقارير.",
+                            "استخدم «إدارة وترتيب الفقرات» لتغيير ترتيب الفقرات أو تعطيل أي فقرة أو تعديل نقاطها."
+                        )
+                    )
+                }
+
                 // Competition Metadata Card
                 item {
                     Card(
@@ -234,7 +296,7 @@ fun SettingsScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("عدد المتسابقين المستهدف", style = MaterialTheme.typography.bodyLarge)
                                     Text(
-                                        "الحد التنظيمي لإجمالي المتسابقين (2 – 30)",
+                                        "خطة المسابقة المعتمدة: 12 إلى 14 متسابقاً (6–7 في كل فريق)",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -292,6 +354,36 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column {
+                            ListItem(
+                                leadingContent = {
+                                    Icon(
+                                        Icons.Filled.Tune,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                headlineContent = { Text("إدارة وترتيب الفقرات (جماعية / فردية / النقاط)") },
+                                supportingContent = { Text("تعديل ترتيب الفقرات، التفعيل والتعطيل، أو استعادة خطة حمزة الفهيدي") },
+                                modifier = Modifier
+                                    .clickable(onClick = onSectionConfigClick)
+                                    .testTag("settings_sections_config_item")
+                            )
+                            HorizontalDivider()
+                            ListItem(
+                                leadingContent = {
+                                    Icon(
+                                        Icons.Filled.MenuBook,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary
+                                    )
+                                },
+                                headlineContent = { Text("دليل المسابقة الكامل والشروط") },
+                                supportingContent = { Text("شرح مفصل للفقرات ومتطلباتها وطريقة احتساب النقاط") },
+                                modifier = Modifier
+                                    .clickable(onClick = onGuideClick)
+                                    .testTag("settings_guide_item")
+                            )
+                            HorizontalDivider()
                             ListItem(
                                 leadingContent = {
                                     Icon(
@@ -373,6 +465,45 @@ fun SettingsScreen(
                                     .clickable { showResetDialog = true }
                                     .testTag("settings_reset_item")
                             )
+                            if (userAccess.role.canOperateOwnerConsole) {
+                                HorizontalDivider()
+                                ListItem(
+                                    leadingContent = {
+                                        Icon(
+                                            Icons.Filled.AdminPanelSettings,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    headlineContent = { Text("لوحة تحكم المالك") },
+                                    supportingContent = { Text("إدارة طلبات التفعيل وصلاحيات المشتركين") },
+                                    modifier = Modifier
+                                        .clickable(onClick = onOwnerAdminClick)
+                                        .testTag("settings_owner_admin_item")
+                                )
+                            }
+                            if (userAccess.uid != "preview") {
+                                HorizontalDivider()
+                                ListItem(
+                                    leadingContent = {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.Logout,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    headlineContent = {
+                                        Text(
+                                            "تسجيل الخروج (${userAccess.email})",
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    supportingContent = { Text("الصلاحية الحالية: ${userAccess.role.titleAr}") },
+                                    modifier = Modifier
+                                        .clickable(onClick = onSignOut)
+                                        .testTag("settings_sign_out_item")
+                                )
+                            }
                         }
                     }
                 }
@@ -402,5 +533,198 @@ fun SettingsScreen(
             },
             onDismiss = { showResetDialog = false }
         )
+    }
+}
+
+@Composable
+private fun SettingsAccountAccessCard(
+    userAccess: UserAccessSession,
+    isGoogleLoading: Boolean,
+    googleError: String?,
+    onGoogleSignInClick: () -> Unit,
+    onOwnerAdminClick: () -> Unit,
+    onRequestActivationClick: () -> Unit
+) {
+    val isSignedIntoGoogle = userAccess.email.isNotBlank() &&
+        userAccess.uid != LocalTrialState.LOCAL_TRIAL_UID
+    val remaining = userAccess.remainingDaysAt(System.currentTimeMillis())
+
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = if (userAccess.role.canOperateOwnerConsole) {
+                GoldLuminous.copy(alpha = 0.14f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        ),
+        border = BorderStroke(
+            width = if (userAccess.role.canOperateOwnerConsole) 1.5.dp else 1.dp,
+            color = if (userAccess.role.canOperateOwnerConsole) {
+                GoldLuminous
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+            }
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_account_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (userAccess.role.canOperateOwnerConsole) {
+                        Icons.Filled.AdminPanelSettings
+                    } else {
+                        Icons.Filled.VerifiedUser
+                    },
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isSignedIntoGoogle) {
+                            userAccess.displayName.ifBlank { userAccess.email }
+                        } else {
+                            "ربط الحساب عبر جوجل (اختياري)"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (isSignedIntoGoogle) {
+                            val validity = when {
+                                userAccess.role.canOperateOwnerConsole -> "حساب المالك • صلاحية كاملة"
+                                userAccess.isLifetime -> "صلاحية مفتوحة"
+                                remaining != null -> "متبقي $remaining يوم"
+                                else -> "اشتراك مفعل"
+                            }
+                            "${userAccess.email} • ${userAccess.role.titleAr} ($validity)"
+                        } else {
+                            val trialDesc = if (remaining != null) {
+                                "تجربة مجانية مباشرة (متبقي $remaining يوم)"
+                            } else {
+                                "غير مرتبط بحساب جوجل بعد"
+                            }
+                            "$trialDesc • الصلاحية: ${userAccess.role.titleAr}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (userAccess.role.canOperateOwnerConsole) {
+                    Button(
+                        onClick = onOwnerAdminClick,
+                        modifier = Modifier
+                            .height(44.dp)
+                            .testTag("settings_account_owner_admin_button")
+                    ) {
+                        Icon(Icons.Filled.AdminPanelSettings, contentDescription = null)
+                        Spacer(modifier = Modifier.widthIn(min = 6.dp))
+                        Text("إدارة القاعدة")
+                    }
+                }
+            }
+
+            if (userAccess.role.canOperateOwnerConsole) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val pendingText = if (userAccess.pendingRequestsCount > 0) {
+                            "يوجد ${userAccess.pendingRequestsCount} طلب بانتظار المراجعة"
+                        } else {
+                            "تم التحقق من حساب مالك البرنامج بنجاح"
+                        }
+                        Text(
+                            text = pendingText,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "من هنا يمكنك إدارة قاعدة بيانات المشتركين، مراجعة طلبات التفعيل، الموافقة، الرفض، الإيقاف، وتعديل الصلاحيات والمدد.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = onOwnerAdminClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_owner_database_manage_button")
+                        ) {
+                            Icon(Icons.Filled.AdminPanelSettings, contentDescription = null)
+                            Spacer(modifier = Modifier.widthIn(min = 8.dp))
+                            Text("إدارة قاعدة البيانات وطلبات التفعيل والمستخدمين")
+                        }
+                    }
+                }
+            } else if (!isSignedIntoGoogle) {
+                Text(
+                    text = "سجّل الدخول بحساب جوجل لحفظ اشتراكك، أو للدخول بحساب مالك البرنامج لإظهار لوحة إدارة قاعدة البيانات وطلبات التفعيل والتحكم بالمستخدمين.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (!googleError.isNullOrBlank()) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Text(
+                                text = googleError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+
+                GoogleContinueButton(
+                    isLoading = isGoogleLoading,
+                    onClick = onGoogleSignInClick,
+                    text = "المتابعة عبر حساب جوجل (اختياري)",
+                    testTag = "settings_google_sign_in_button"
+                )
+
+                OutlinedButton(
+                    onClick = onRequestActivationClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_request_activation_button")
+                ) {
+                    Icon(Icons.Filled.Send, contentDescription = null)
+                    Spacer(modifier = Modifier.widthIn(min = 8.dp))
+                    Text("تقديم طلب تفعيل رسمي للمالك")
+                }
+            }
+        }
     }
 }

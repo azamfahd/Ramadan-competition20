@@ -1,0 +1,366 @@
+package com.example.presentation.screens.auth
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.repository.ActivationRepository
+import com.example.domain.model.AccessRole
+import com.example.domain.model.ActivationStatus
+import com.example.domain.model.PendingActivationDraft
+import com.example.domain.model.SubscriptionPlan
+import com.example.domain.model.UserAccessSession
+import com.example.domain.model.UserActivation
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+sealed interface AccessGateUiState {
+    data object Loading : AccessGateUiState
+
+    data class NeedsRequest(
+        val email: String,
+        val defaultName: String
+    ) : AccessGateUiState
+
+    data class WaitingApproval(
+        val activation: UserActivation
+    ) : AccessGateUiState
+
+    data class Rejected(
+        val activation: UserActivation
+    ) : AccessGateUiState
+
+    data class SuspendedOrExpired(
+        val activation: UserActivation,
+        val isExpired: Boolean
+    ) : AccessGateUiState
+
+    data class Unlocked(
+        val session: UserAccessSession
+    ) : AccessGateUiState
+
+    data class Error(
+        val message: String
+    ) : AccessGateUiState
+}
+
+sealed interface ActivationFormEvent {
+    data class Info(val message: String) : ActivationFormEvent
+    data class Error(val message: String) : ActivationFormEvent
+}
+
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+class AccessGateViewModel(
+    private val user: FirebaseUser,
+    private val activationRepository: ActivationRepository,
+    initialPendingDraft: PendingActivationDraft? = null,
+    private val onDraftConsumed: () -> Unit = {}
+) : ViewModel() {
+
+    private val retryTrigger = MutableStateFlow(0)
+    private val _isSubmitting = MutableStateFlow(false)
+    val isSubmitting: StateFlow<Boolean> = _isSubmitting
+
+    private val isDirectOwner = ActivationRepository.isOwnerUser(user)
+    private val isHandlingInitialDraft = MutableStateFlow(
+        initialPendingDraft != null && !isDirectOwner
+    )
+    private var draftHandled = false
+
+    private val _events = Channel<ActivationFormEvent>(Channel.BUFFERED)
+    val events = _events.receiveAsFlow()
+
+    init {
+        if (initialPendingDraft != null) {
+            if (isDirectOwner) {
+                draftHandled = true
+                onDraftConsumed()
+            } else {
+                processInitialPendingDraft(initialPendingDraft)
+            }
+        }
+    }
+
+    private fun processInitialPendingDraft(draft: PendingActivationDraft) {
+        if (draftHandled) return
+        draftHandled = true
+        onDraftConsumed()
+
+        viewModelScope.launch {
+            try {
+                val (activation, isDelegatedAdmin) = combine(
+                    activationRepository.observeMyActivation(user.uid),
+                    activationRepository.observeIsDelegatedAdmin(user.uid)
+                ) { act, admin -> act to admin }
+                    .catch { emit(null to false) }
+                    .first()
+
+                val now = System.currentTimeMillis()
+                when {
+                    isDelegatedAdmin || (activation != null && activation.isActiveAt(now)) -> {
+                        // Already has active access — do not overwrite
+                    }
+                    activation != null && activation.status == ActivationStatus.SUSPENDED -> {
+                        _events.send(
+                            ActivationFormEvent.Error("تم إيقاف هذا الاشتراك مؤقتاً من قِبل مالك البرنامج.")
+                        )
+                    }
+                    draft.isTrialRequest -> {
+                        val canUseTrial = activation == null || (
+                            !activation.usedTrial &&
+                                activation.status in listOf(ActivationStatus.PENDING, ActivationStatus.REJECTED)
+                            )
+                        if (!canUseTrial) {
+                            _events.send(
+                                ActivationFormEvent.Error(
+                                    "تم استخدام التجربة المجانية (3 أيام) لهذا الحساب مسبقاً. اختر إحدى الباقات لإرسال طلب التفعيل."
+                                )
+                            )
+                        } else {
+                            val result = activationRepository.activateThreeDayTrial(
+                                user = user,
+                                displayName = draft.displayName.ifBlank { user.displayName.orEmpty() },
+                                organizationName = draft.organizationName,
+                                note = draft.note,
+                                requestedRole = draft.requestedRole
+                            )
+                            result.onFailure { err ->
+                                _events.send(
+                                    ActivationFormEvent.Error(
+                                        "تعذر تفعيل التجربة المجانية: ${err.localizedMessage ?: "تحقق من الإنترنت"}"
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        val result = activationRepository.submitOrUpdateRequest(
+                            user = user,
+                            displayName = draft.displayName.ifBlank { user.displayName.orEmpty() },
+                            organizationName = draft.organizationName,
+                            note = draft.note,
+                            requestedRole = draft.requestedRole,
+                            requestedPlan = draft.requestedPlan
+                        )
+                        result.fold(
+                            onSuccess = {
+                                _events.send(
+                                    ActivationFormEvent.Info(
+                                        "تم إرسال طلب التفعيل بنجاح، وسيتم فتح البرنامج تلقائياً عند موافقة المالك."
+                                    )
+                                )
+                            },
+                            onFailure = { err ->
+                                _events.send(
+                                    ActivationFormEvent.Error(
+                                        "تعذر إرسال الطلب: ${err.localizedMessage ?: "تحقق من الاتصال بالإنترنت"}"
+                                    )
+                                )
+                            }
+                        )
+                    }
+                }
+            } finally {
+                isHandlingInitialDraft.value = false
+            }
+        }
+    }
+
+    val uiState: StateFlow<AccessGateUiState> = retryTrigger
+        .flatMapLatest {
+            if (isDirectOwner) {
+                activationRepository.observePendingRequestsCount()
+                    .combine(flowOf(Unit)) { pendingCount, _ ->
+                        AccessGateUiState.Unlocked(
+                            UserAccessSession(
+                                uid = user.uid,
+                                email = user.email.orEmpty(),
+                                displayName = user.displayName?.takeIf { it.isNotBlank() } ?: "مالك البرنامج",
+                                role = AccessRole.OWNER,
+                                expiresAtMillis = null,
+                                isLifetime = true,
+                                pendingRequestsCount = pendingCount
+                            )
+                        )
+                    }
+                    .catch {
+                        emit(
+                            AccessGateUiState.Unlocked(
+                                UserAccessSession(
+                                    uid = user.uid,
+                                    email = user.email.orEmpty(),
+                                    displayName = user.displayName?.takeIf { it.isNotBlank() } ?: "مالك البرنامج",
+                                    role = AccessRole.OWNER,
+                                    expiresAtMillis = null,
+                                    isLifetime = true
+                                )
+                            )
+                        )
+                    }
+            } else {
+                combine(
+                    activationRepository.observeMyActivation(user.uid),
+                    activationRepository.observeIsDelegatedAdmin(user.uid),
+                    isHandlingInitialDraft
+                ) { activation, isDelegatedAdmin, handlingDraft ->
+                    if (handlingDraft) {
+                        AccessGateUiState.Loading
+                    } else {
+                        resolveAccessState(user, activation, isDelegatedAdmin)
+                    }
+                }.catch { error ->
+                    val firestoreEx = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    val msg = when (firestoreEx?.code) {
+                        FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                            "تعذر التحقق من صلاحية الحساب بسبب قيود الأمان."
+                        FirebaseFirestoreException.Code.UNAVAILABLE ->
+                            "لا يوجد اتصال بقاعدة البيانات حالياً. تحقق من الإنترنت وأعد المحاولة."
+                        else -> "تعذر تحميل حالة التفعيل: ${error.localizedMessage ?: "خطأ غير متوقع"}"
+                    }
+                    emit(AccessGateUiState.Error(msg))
+                }
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = AccessGateUiState.Loading
+        )
+
+    fun retry() {
+        retryTrigger.value++
+    }
+
+    fun submitActivationRequest(
+        displayName: String,
+        organizationName: String,
+        note: String,
+        requestedRole: AccessRole,
+        requestedPlan: SubscriptionPlan
+    ) {
+        if (_isSubmitting.value) return
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            val result = activationRepository.submitOrUpdateRequest(
+                user = user,
+                displayName = displayName,
+                organizationName = organizationName,
+                note = note,
+                requestedRole = requestedRole,
+                requestedPlan = requestedPlan
+            )
+            _isSubmitting.value = false
+            result.fold(
+                onSuccess = {
+                    _events.send(
+                        ActivationFormEvent.Info("تم إرسال طلب التفعيل بنجاح، وسيتم فتح البرنامج تلقائياً عند موافقة المالك.")
+                    )
+                },
+                onFailure = { error ->
+                    _events.send(
+                        ActivationFormEvent.Error(
+                            "تعذر إرسال الطلب: ${error.localizedMessage ?: "تحقق من الاتصال بالإنترنت"}"
+                        )
+                    )
+                }
+            )
+        }
+    }
+
+    fun activateThreeDayTrial(
+        displayName: String,
+        organizationName: String,
+        note: String,
+        requestedRole: AccessRole
+    ) {
+        if (_isSubmitting.value) return
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            val result = activationRepository.activateThreeDayTrial(
+                user = user,
+                displayName = displayName,
+                organizationName = organizationName,
+                note = note,
+                requestedRole = requestedRole
+            )
+            _isSubmitting.value = false
+            result.onFailure { error ->
+                _events.send(
+                    ActivationFormEvent.Error(
+                        "تعذر تفعيل التجربة المجانية: ${error.localizedMessage ?: "تحقق من الاتصال بالإنترنت"}"
+                    )
+                )
+            }
+        }
+    }
+
+    companion object {
+        fun resolveAccessState(
+            user: FirebaseUser,
+            activation: UserActivation?,
+            isDelegatedAdmin: Boolean,
+            nowMillis: Long = System.currentTimeMillis()
+        ): AccessGateUiState {
+            if (ActivationRepository.isOwnerUser(user) || isDelegatedAdmin) {
+                return AccessGateUiState.Unlocked(
+                    UserAccessSession(
+                        uid = user.uid,
+                        email = user.email.orEmpty(),
+                        displayName = user.displayName?.takeIf { it.isNotBlank() } ?: "مالك البرنامج",
+                        role = AccessRole.OWNER,
+                        expiresAtMillis = null,
+                        isLifetime = true,
+                        activation = activation
+                    )
+                )
+            }
+
+            if (activation == null) {
+                return AccessGateUiState.NeedsRequest(
+                    email = user.email.orEmpty(),
+                    defaultName = user.displayName?.takeIf { it.isNotBlank() }
+                        ?: user.email?.substringBefore('@').orEmpty()
+                )
+            }
+
+            return when (activation.status) {
+                ActivationStatus.PENDING -> AccessGateUiState.WaitingApproval(activation)
+                ActivationStatus.REJECTED -> AccessGateUiState.Rejected(activation)
+                ActivationStatus.SUSPENDED ->
+                    AccessGateUiState.SuspendedOrExpired(activation, isExpired = false)
+                ActivationStatus.APPROVED -> {
+                    if (activation.approvedRole == AccessRole.NONE) {
+                        AccessGateUiState.WaitingApproval(activation)
+                    } else if (activation.isExpiredAt(nowMillis)) {
+                        AccessGateUiState.SuspendedOrExpired(activation, isExpired = true)
+                    } else {
+                        AccessGateUiState.Unlocked(
+                            UserAccessSession(
+                                uid = user.uid,
+                                email = activation.email.ifBlank { user.email.orEmpty() },
+                                displayName = activation.displayName.ifBlank { user.displayName.orEmpty() },
+                                role = activation.approvedRole,
+                                expiresAtMillis = activation.expiresAtMillis,
+                                isLifetime = activation.isLifetimeApproval,
+                                isTrial = activation.isTrialSubscription,
+                                activation = activation
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

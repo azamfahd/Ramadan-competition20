@@ -38,4 +38,20 @@ class ScoringRulesTest {
         assertEquals(10, ScoringRules.S9_CORRECT)
         assertEquals(-5, ScoringRules.S9_WRONG)
     }
+
+    @Test
+    fun `Hamza plan section defaults match exact rules`() {
+        assertEquals(2, ScoringRules.S1_CORRECT_TEAM)
+        assertEquals(-1, ScoringRules.S1_WRONG_TEAM)
+        assertEquals(10, ScoringRules.S1_ALL_ANSWERED_TEAM_BONUS)
+        assertEquals(-5, ScoringRules.S1_NONE_ANSWERED_TEAM_PENALTY)
+        assertEquals(0, ScoringRules.S2_LETTER_WRONG_PENALTY)
+        assertEquals(1, ScoringRules.S3_INDIVIDUAL_CORRECT)
+        assertEquals(0, ScoringRules.S3_INDIVIDUAL_WRONG)
+        assertEquals(1, ScoringRules.S4_ROUND_CORRECT)
+        assertEquals(-1, ScoringRules.S4_ROUND_WRONG)
+        assertEquals(5, com.example.domain.model.SectionDefaults.section1Themes.size)
+        assertEquals(4, com.example.domain.model.SectionDefaults.section2Slots.size)
+        assertEquals(9, com.example.domain.model.SectionDefaults.defaultSections.size)
+    }
 }

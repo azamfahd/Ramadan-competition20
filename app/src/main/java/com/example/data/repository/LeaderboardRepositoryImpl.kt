@@ -72,8 +72,9 @@ class LeaderboardRepositoryImpl(
 
         val teamA = teamsDomain.getOrNull(0)
         val teamB = teamsDomain.getOrNull(1)
+        val orderedIds = if (dbSections.isNotEmpty()) dbSections.map { it.id } else (1..9).toList()
 
-        val sections = (1..9).map { secId ->
+        val sections = orderedIds.map { secId ->
             val a = teamA?.let { sectionTotalMap[secId to it.id] } ?: 0
             val b = teamB?.let { sectionTotalMap[secId to it.id] } ?: 0
             SectionBreakdown(

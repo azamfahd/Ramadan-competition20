@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Cast
@@ -29,9 +31,12 @@ import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material3.Card
@@ -40,8 +45,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,8 +67,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.di.appViewModel
+import com.example.domain.model.AccessRole
 import com.example.domain.model.Section
 import com.example.domain.model.Team
+import com.example.domain.model.UserAccessSession
 import com.example.presentation.common.components.AppButton
 import com.example.presentation.common.components.LoadingIndicator
 import com.example.presentation.common.components.parseHexColor
@@ -81,6 +90,11 @@ fun HomeScreen(
     onAudienceDisplay: () -> Unit = {},
     onLanHub: () -> Unit = {},
     onTeamClient: () -> Unit = {},
+    onOwnerAdmin: () -> Unit = {},
+    onSectionConfig: () -> Unit = {},
+    onCompetitionGuide: () -> Unit = {},
+    onSignOut: () -> Unit = {},
+    userAccess: UserAccessSession = UserAccessSession.previewManager(),
     modifier: Modifier = Modifier,
     viewModel: HomeViewModel = appViewModel {
         HomeViewModel(
@@ -89,7 +103,8 @@ fun HomeScreen(
             getQuestions = it.useCases.getQuestions,
             getDays = it.useCases.getDays,
             getSections = it.useCases.getSections,
-            plannerRepository = it.repositories.plannerRepository
+            plannerRepository = it.repositories.plannerRepository,
+            getSettings = it.useCases.getSettings
         )
     }
 ) {
@@ -111,188 +126,272 @@ fun HomeScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item {
-                HeroBanner(
-                    activeDayId = state.activeDayId,
-                    completedDays = state.completedDaysCount,
-                    onSettings = onSettings,
-                    onStartDay = { onStartDay(state.activeDayId) }
-                )
+            if (userAccess.uid != "preview") {
+                item {
+                    RoleSessionHeaderCard(
+                        userAccess = userAccess,
+                        onOwnerAdmin = onOwnerAdmin,
+                        onSignOut = onSignOut
+                    )
+                }
             }
 
-            item {
-                LiveScoreboardCard(
-                    teams = state.teams,
-                    onViewLeaderboard = onLeaderboard
-                )
-            }
-
-            item {
-                QuickStatsRow(
-                    contestantCount = state.contestantCount,
-                    questionCount = state.questionCount,
-                    completedDays = state.completedDaysCount,
-                    sectionCount = state.sections.size
-                )
-            }
-
-            item {
-                ReadinessProgressCard(
-                    preparedDaysCount = state.preparedDaysCount,
-                    totalAssignedQuestions = state.totalAssignedQuestions,
-                    onOpenPlanner = onPlanner
-                )
-            }
-
-            item {
-                Text(
-                    text = "إدارة المسابقة",
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        DashboardTile(
-                            title = "الفرق والمتسابقون",
-                            subtitle = "${state.teams.size} فرق • ${state.contestantCount} متسابق",
-                            icon = Icons.Filled.Groups,
-                            accent = MaterialTheme.colorScheme.primary,
-                            onClick = onTeams,
-                            testTag = "home_teams_tile",
-                            modifier = Modifier.weight(1f)
-                        )
-                        DashboardTile(
-                            title = "أيام رمضان",
-                            subtitle = "${state.completedDaysCount} / 30 يوماً",
-                            icon = Icons.Filled.CalendarMonth,
-                            accent = MaterialTheme.colorScheme.secondary,
-                            onClick = onDays,
-                            testTag = "home_days_tile",
-                            modifier = Modifier.weight(1f)
-                        )
+            if (userAccess.role.canOperateOwnerConsole) {
+                item {
+                    val pendingBadge = userAccess.pendingRequestsCount
+                    val title = if (pendingBadge > 0) {
+                        "لوحة المالك • $pendingBadge طلب بانتظار التفعيل"
+                    } else {
+                        "لوحة المالك — طلبات التفعيل والمشتركين"
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        DashboardTile(
-                            title = "بنك الأسئلة",
-                            subtitle = "${state.questionCount} سؤال جاهز",
-                            icon = Icons.Filled.Quiz,
-                            accent = MaterialTheme.colorScheme.tertiary,
-                            onClick = onQuestions,
-                            testTag = "home_questions_tile",
-                            modifier = Modifier.weight(1f)
-                        )
-                        DashboardTile(
-                            title = "لوحة الصدارة",
-                            subtitle = "ترتيب الفرق والأفراد",
-                            icon = Icons.Filled.EmojiEvents,
-                            accent = MaterialTheme.colorScheme.secondary,
-                            onClick = onLeaderboard,
-                            testTag = "home_leaderboard_tile",
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        DashboardTile(
-                            title = "المخطط الشهري",
-                            subtitle = "توزيع أسئلة 30 يوماً",
-                            icon = Icons.Filled.EventNote,
-                            accent = MaterialTheme.colorScheme.primary,
-                            onClick = onPlanner,
-                            testTag = "home_planner_tile",
-                            modifier = Modifier.weight(1f)
-                        )
-                        DashboardTile(
-                            title = "الإحصائيات والتقارير",
-                            subtitle = "الرسوم البيانية والتحليل",
-                            icon = Icons.Filled.BarChart,
-                            accent = MaterialTheme.colorScheme.tertiary,
-                            onClick = onAnalytics,
-                            testTag = "home_analytics_tile",
-                            modifier = Modifier.weight(1f)
-                        )
+                    val subtitle = if (pendingBadge > 0) {
+                        "اضغط لمراجعة الطلبات الجديدة وتحديد الصلاحية والمدة والموافقة أو الرفض"
+                    } else {
+                        "إدارة طلبات التفعيل، الصلاحيات، تمديد الاشتراكات، والتحكم بالمستخدمين"
                     }
                     DashboardTile(
-                        title = "شاشة العرض الجماهيري",
-                        subtitle = "عرض مباشر متزامن للجمهور والشاشات الخارجية",
-                        icon = Icons.Filled.Cast,
-                        accent = MaterialTheme.colorScheme.secondary,
-                        onClick = onAudienceDisplay,
-                        testTag = "home_audience_tile",
+                        title = title,
+                        subtitle = subtitle,
+                        icon = Icons.Filled.AdminPanelSettings,
+                        accent = if (pendingBadge > 0) MaterialTheme.colorScheme.secondary else GoldLuminous,
+                        onClick = onOwnerAdmin,
+                        testTag = "home_owner_admin_tile",
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+            }
+
+            if (userAccess.role.canManageCompetition) {
+                item {
+                    HeroBanner(
+                        competitionName = state.settings.competitionName,
+                        organizerName = state.settings.organizerName,
+                        hijriYear = state.settings.hijriYear,
+                        activeDayId = state.activeDayId,
+                        completedDays = state.completedDaysCount,
+                        onSettings = onSettings,
+                        onStartDay = { onStartDay(state.activeDayId) }
+                    )
+                }
+
+                item {
+                    LiveScoreboardCard(
+                        teams = state.teams,
+                        onViewLeaderboard = onLeaderboard
+                    )
+                }
+
+                item {
+                    QuickStatsRow(
+                        contestantCount = state.contestantCount,
+                        questionCount = state.questionCount,
+                        completedDays = state.completedDaysCount,
+                        sectionCount = state.sections.count { it.isEnabled }.takeIf { it > 0 } ?: state.sections.size
+                    )
+                }
+
+                item {
+                    ReadinessProgressCard(
+                        preparedDaysCount = state.preparedDaysCount,
+                        totalAssignedQuestions = state.totalAssignedQuestions,
+                        onOpenPlanner = onPlanner
+                    )
+                }
+
+                item {
+                    Text(
+                        text = "إدارة المسابقة",
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            } else {
+                item {
+                    LiveScoreboardCard(
+                        teams = state.teams,
+                        onViewLeaderboard = onLeaderboard
+                    )
+                }
+
+                item {
+                    ParticipantRoleDashboard(
+                        userAccess = userAccess,
+                        onAudienceDisplay = onAudienceDisplay,
+                        onTeamClient = onTeamClient,
+                        onLeaderboard = onLeaderboard,
+                        onCompetitionGuide = onCompetitionGuide
+                    )
+                }
+            }
+
+            if (userAccess.role.canManageCompetition) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            DashboardTile(
+                                title = "الفرق والمتسابقون",
+                                subtitle = "${state.teams.size} فرق • ${state.contestantCount} متسابق",
+                                icon = Icons.Filled.Groups,
+                                accent = MaterialTheme.colorScheme.primary,
+                                onClick = onTeams,
+                                testTag = "home_teams_tile",
+                                modifier = Modifier.weight(1f)
+                            )
+                            DashboardTile(
+                                title = "أيام رمضان",
+                                subtitle = "${state.completedDaysCount} / 30 يوماً",
+                                icon = Icons.Filled.CalendarMonth,
+                                accent = MaterialTheme.colorScheme.secondary,
+                                onClick = onDays,
+                                testTag = "home_days_tile",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            DashboardTile(
+                                title = "بنك الأسئلة",
+                                subtitle = "${state.questionCount} سؤال جاهز",
+                                icon = Icons.Filled.Quiz,
+                                accent = MaterialTheme.colorScheme.tertiary,
+                                onClick = onQuestions,
+                                testTag = "home_questions_tile",
+                                modifier = Modifier.weight(1f)
+                            )
+                            DashboardTile(
+                                title = "لوحة الصدارة",
+                                subtitle = "ترتيب الفرق والأفراد",
+                                icon = Icons.Filled.EmojiEvents,
+                                accent = MaterialTheme.colorScheme.secondary,
+                                onClick = onLeaderboard,
+                                testTag = "home_leaderboard_tile",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            DashboardTile(
+                                title = "المخطط الشهري",
+                                subtitle = "توزيع أسئلة 30 يوماً",
+                                icon = Icons.Filled.EventNote,
+                                accent = MaterialTheme.colorScheme.primary,
+                                onClick = onPlanner,
+                                testTag = "home_planner_tile",
+                                modifier = Modifier.weight(1f)
+                            )
+                            DashboardTile(
+                                title = "الإحصائيات والتقارير",
+                                subtitle = "الرسوم البيانية والتحليل",
+                                icon = Icons.Filled.BarChart,
+                                accent = MaterialTheme.colorScheme.tertiary,
+                                onClick = onAnalytics,
+                                testTag = "home_analytics_tile",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        DashboardTile(
+                            title = "شاشة العرض الجماهيري",
+                            subtitle = "عرض مباشر متزامن للجمهور والشاشات الخارجية",
+                            icon = Icons.Filled.Cast,
+                            accent = MaterialTheme.colorScheme.secondary,
+                            onClick = onAudienceDisplay,
+                            testTag = "home_audience_tile",
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            DashboardTile(
+                                title = "البث المحلي (TV وفرق)",
+                                subtitle = "ربط التلفاز وهواتف الفرق بالـ Wi-Fi",
+                                icon = Icons.Filled.Wifi,
+                                accent = MaterialTheme.colorScheme.primary,
+                                onClick = onLanHub,
+                                testTag = "home_lan_hub_tile",
+                                modifier = Modifier.weight(1f)
+                            )
+                            DashboardTile(
+                                title = "وضع رئيس الفريق",
+                                subtitle = "الانضمام بجرس السرعة والإجابات",
+                                icon = Icons.Filled.Devices,
+                                accent = MaterialTheme.colorScheme.tertiary,
+                                onClick = onTeamClient,
+                                testTag = "home_team_client_tile",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            DashboardTile(
+                                title = "ترتيب وتخصيص الفقرات",
+                                subtitle = "الترتيب، فردي/جماعي، النقاط",
+                                icon = Icons.Filled.Tune,
+                                accent = MaterialTheme.colorScheme.primary,
+                                onClick = onSectionConfig,
+                                testTag = "home_section_config_tile",
+                                modifier = Modifier.weight(1f)
+                            )
+                            DashboardTile(
+                                title = "دليل المسابقة والشروط",
+                                subtitle = "شرح الفقرات والنظام الكامل",
+                                icon = Icons.Filled.MenuBook,
+                                accent = MaterialTheme.colorScheme.secondary,
+                                onClick = onCompetitionGuide,
+                                testTag = "home_guide_tile",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    val activeCount = state.sections.count { it.isEnabled }
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        DashboardTile(
-                            title = "البث المحلي (TV وفرق)",
-                            subtitle = "ربط التلفاز وهواتف الفرق بالـ Wi-Fi",
-                            icon = Icons.Filled.Wifi,
-                            accent = MaterialTheme.colorScheme.primary,
-                            onClick = onLanHub,
-                            testTag = "home_lan_hub_tile",
-                            modifier = Modifier.weight(1f)
+                        Text(
+                            text = "الفقرات المعتمدة ($activeCount/${state.sections.size})",
+                            style = MaterialTheme.typography.titleLarge
                         )
-                        DashboardTile(
-                            title = "وضع رئيس الفريق",
-                            subtitle = "الانضمام بجرس السرعة والإجابات",
-                            icon = Icons.Filled.Devices,
-                            accent = MaterialTheme.colorScheme.tertiary,
-                            onClick = onTeamClient,
-                            testTag = "home_team_client_tile",
-                            modifier = Modifier.weight(1f)
-                        )
+                        TextButton(
+                            onClick = onSectionConfig,
+                            modifier = Modifier.testTag("home_customize_sections_link")
+                        ) {
+                            Text("تخصيص الترتيب")
+                        }
                     }
                 }
-            }
 
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "الفقرات التسع المعتمدة",
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                    Text(
-                        text = "معمارية Clean + Room",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-
-            item {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(state.sections, key = { it.id }) { section ->
-                        SectionPreviewChip(
-                            section = section,
-                            onClick = { onStartDay(state.activeDayId) }
-                        )
+                item {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(state.sections, key = { it.id }) { section ->
+                            SectionPreviewChip(
+                                section = section,
+                                onClick = { onStartDay(state.activeDayId) }
+                            )
+                        }
                     }
                 }
-            }
 
-            item {
-                ArchitectureStatusCard()
+                item {
+                    ArchitectureStatusCard()
+                }
             }
         }
     }
@@ -300,6 +399,9 @@ fun HomeScreen(
 
 @Composable
 private fun HeroBanner(
+    competitionName: String,
+    organizerName: String,
+    hijriYear: String,
     activeDayId: Int,
     completedDays: Int,
     onSettings: () -> Unit,
@@ -313,7 +415,7 @@ private fun HeroBanner(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(228.dp)
+                .height(242.dp)
         ) {
             Image(
                 painter = painterResource(id = R.drawable.img_ramadan_banner),
@@ -350,7 +452,7 @@ private fun HeroBanner(
                             color = GoldLuminous.copy(alpha = 0.22f)
                         ) {
                             Text(
-                                text = "موسم رمضان • اليوم $activeDayId",
+                                text = "موسم $hijriYear • اليوم $activeDayId من 30",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = GoldLuminous,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -358,10 +460,19 @@ private fun HeroBanner(
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "المسابقة الرمضانية",
+                            text = competitionName.ifBlank { "المسابقة الرمضانية" },
                             style = MaterialTheme.typography.displayMedium,
-                            color = Color.White
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        if (organizerName.isNotBlank()) {
+                            Text(
+                                text = "إعداد: $organizerName • لعام $hijriYear",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = GoldLuminous.copy(alpha = 0.92f)
+                            )
+                        }
                     }
                     IconButton(
                         onClick = onSettings,
@@ -599,8 +710,19 @@ private fun SectionPreviewChip(section: Section, onClick: () -> Unit) {
             .clickable(onClick = onClick)
             .testTag("home_section_chip_${section.id}"),
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+        color = if (section.isEnabled) {
+            MaterialTheme.colorScheme.surface
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        },
+        border = BorderStroke(
+            1.dp,
+            if (section.isEnabled) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        )
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -609,14 +731,22 @@ private fun SectionPreviewChip(section: Section, onClick: () -> Unit) {
         ) {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
+                color = if (section.isEnabled) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
                 modifier = Modifier.size(26.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
-                        text = "${section.id}",
+                        text = "${section.sortOrder}",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        color = if (section.isEnabled) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                     )
                 }
             }
@@ -627,7 +757,11 @@ private fun SectionPreviewChip(section: Section, onClick: () -> Unit) {
                     maxLines = 1
                 )
                 Text(
-                    text = section.description,
+                    text = if (section.isEnabled) {
+                        "${section.participationMode.labelAr} • +${section.correctPoints}"
+                    } else {
+                        "معطلة مؤقتاً"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -734,5 +868,142 @@ private fun ArchitectureStatusCard() {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun RoleSessionHeaderCard(
+    userAccess: UserAccessSession,
+    onOwnerAdmin: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    val isLocalTrial = userAccess.uid == com.example.data.preferences.LocalTrialState.LOCAL_TRIAL_UID
+    val remaining = userAccess.remainingDaysAt(System.currentTimeMillis())
+    val validityText = when {
+        userAccess.role == AccessRole.OWNER -> "حساب المالك الكامل"
+        userAccess.isTrial && remaining != null -> "تجربة مجانية • متبقي $remaining يوم"
+        userAccess.isLifetime -> "صلاحية مفتوحة"
+        remaining != null -> "متبقي $remaining يوم"
+        else -> "اشتراك مفعل"
+    }
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_account_header")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = if (userAccess.role.canOperateOwnerConsole) {
+                    Icons.Filled.AdminPanelSettings
+                } else {
+                    Icons.Filled.VerifiedUser
+                },
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = userAccess.displayName.ifBlank { userAccess.email },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${userAccess.role.titleAr} • $validityText",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (userAccess.role.canOperateOwnerConsole) {
+                OutlinedButton(
+                    onClick = onOwnerAdmin,
+                    modifier = Modifier
+                        .height(40.dp)
+                        .testTag("home_account_owner_button")
+                ) {
+                    Text("إدارة الطلبات")
+                }
+            }
+            OutlinedButton(
+                onClick = onSignOut,
+                modifier = Modifier
+                    .height(40.dp)
+                    .testTag("home_sign_out_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Logout,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(if (isLocalTrial) "تفعيل / دخول" else "خروج")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParticipantRoleDashboard(
+    userAccess: UserAccessSession,
+    onAudienceDisplay: () -> Unit,
+    onTeamClient: () -> Unit,
+    onLeaderboard: () -> Unit,
+    onCompetitionGuide: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            text = "صلاحيتك: ${userAccess.role.titleAr}",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold
+        )
+        if (userAccess.role.canJoinTeamLan) {
+            DashboardTile(
+                title = "شاشة رئيس الفريق (LAN)",
+                subtitle = "الانضمام لجلسة مدير المسابقة وإرسال جرس السرعة والإجابات",
+                icon = Icons.Filled.Devices,
+                accent = MaterialTheme.colorScheme.primary,
+                onClick = onTeamClient,
+                testTag = "role_team_client_tile",
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        DashboardTile(
+            title = "شاشة العرض الجماهيري",
+            subtitle = "متابعة البث المباشر للأسئلة والنتائج على الشاشة",
+            icon = Icons.Filled.Cast,
+            accent = MaterialTheme.colorScheme.secondary,
+            onClick = onAudienceDisplay,
+            testTag = "role_audience_tile",
+            modifier = Modifier.fillMaxWidth()
+        )
+        DashboardTile(
+            title = "لوحة الصدارة والنتائج",
+            subtitle = "استعراض ترتيب الفرق والمتسابقين",
+            icon = Icons.Filled.EmojiEvents,
+            accent = MaterialTheme.colorScheme.tertiary,
+            onClick = onLeaderboard,
+            testTag = "role_leaderboard_tile",
+            modifier = Modifier.fillMaxWidth()
+        )
+        DashboardTile(
+            title = "دليل المسابقة والشروط",
+            subtitle = "شرح الفقرات ونظام احتساب النقاط",
+            icon = Icons.Filled.MenuBook,
+            accent = MaterialTheme.colorScheme.primary,
+            onClick = onCompetitionGuide,
+            testTag = "role_guide_tile",
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }

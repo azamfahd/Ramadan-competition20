@@ -2,6 +2,7 @@ package com.example.presentation.screens.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.domain.model.AppSettings
 import com.example.domain.model.Day
 import com.example.domain.model.DayStatus
 import com.example.domain.model.Section
@@ -11,6 +12,7 @@ import com.example.domain.usecase.contestant.GetContestantsUseCase
 import com.example.domain.usecase.question.GetQuestionsUseCase
 import com.example.domain.usecase.session.GetDaysUseCase
 import com.example.domain.usecase.session.GetSectionsUseCase
+import com.example.domain.usecase.settings.GetSettingsUseCase
 import com.example.domain.usecase.team.GetTeamsUseCase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
@@ -30,6 +32,7 @@ data class HomeUiState(
     val preparedDaysCount: Int = 0,
     val totalAssignedQuestions: Int = 0,
     val activeDayId: Int = 1,
+    val settings: AppSettings = AppSettings(),
     val isLoading: Boolean = true
 )
 
@@ -39,7 +42,8 @@ class HomeViewModel(
     getQuestions: GetQuestionsUseCase,
     getDays: GetDaysUseCase,
     getSections: GetSectionsUseCase,
-    plannerRepository: PlannerRepository? = null
+    plannerRepository: PlannerRepository? = null,
+    getSettings: GetSettingsUseCase? = null
 ) : ViewModel() {
 
     private data class CoreHomeSnapshot(
@@ -62,14 +66,15 @@ class HomeViewModel(
             contestantCount = contestants.size,
             questionCount = questions.size,
             days = days,
-            sections = sections
+            sections = sections.sortedWith(compareBy<Section> { it.sortOrder }.thenBy { it.id })
         )
     }
 
     val uiState: StateFlow<HomeUiState> = combine(
         coreFlow,
-        plannerRepository?.observeAllAssignments() ?: flowOf(emptyList())
-    ) { core, assignments ->
+        plannerRepository?.observeAllAssignments() ?: flowOf(emptyList()),
+        getSettings?.invoke() ?: flowOf(AppSettings())
+    ) { core, assignments, settings ->
         val completed = core.days.count { it.status == DayStatus.COMPLETED }
         val inProgress = core.days.firstOrNull { it.status == DayStatus.IN_PROGRESS }
         val nextPending = core.days.firstOrNull { it.status == DayStatus.PENDING }
@@ -86,6 +91,7 @@ class HomeViewModel(
             preparedDaysCount = preparedDays,
             totalAssignedQuestions = assignments.size,
             activeDayId = activeDay,
+            settings = settings,
             isLoading = false
         )
     }.flowOn(Dispatchers.Default).stateIn(

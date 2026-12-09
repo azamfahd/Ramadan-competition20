@@ -56,6 +56,8 @@ import com.example.presentation.common.components.AppTopBar
 import com.example.presentation.common.components.ConfirmDialog
 import com.example.presentation.common.components.EmptyState
 import com.example.presentation.common.components.LoadingIndicator
+import com.example.presentation.common.components.ScreenGuideCard
+import com.example.presentation.common.components.ScreenHelpIconButton
 import com.example.presentation.common.components.parseHexColor
 
 @Composable
@@ -96,6 +98,16 @@ fun ContestantsScreen(
                 title = state.team?.name ?: "المتسابقون",
                 onBack = onBack,
                 actions = {
+                    ScreenHelpIconButton(
+                        title = "إدارة متسابقي الفريق",
+                        description = "يتكون كل فريق من 6 أو 7 متسابقين (بإجمالي 12–14 متسابقاً في المسابقة) مع رئيس واحد للفريق.",
+                        bullets = listOf(
+                            "اضغط أيقونة النجمة لتعيين رئيس الفريق المسؤول عن اختيار رقم (1 أو 2) في الفقرات الجماعية.",
+                            "تُستخدم أرقام المتسابقين (1–14) لاختيار الأسئلة الفردية في الفقرة الثانية.",
+                            "يملك كل متسابق رصيد نقاط فردياً يضاف بالتوازي مع نقاط فريقه."
+                        ),
+                        testTag = "contestants_help_button"
+                    )
                     IconButton(
                         onClick = onEditTeamClick,
                         modifier = Modifier
@@ -147,6 +159,17 @@ fun ContestantsScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    item {
+                        val leaderName = state.contestants.firstOrNull { it.isLeader }?.name
+                        ScreenGuideCard(
+                            title = "عدد الأعضاء: ${state.contestants.size} / 7 (${if (leaderName != null) "القائد: $leaderName" else "يرجى تعيين قائد"})",
+                            summary = "العدد المعتمد في الخطة 6 أو 7 متسابقين لكل فريق (12–14 إجمالاً)، بترقيم من 1 إلى 14.",
+                            bullets = listOf(
+                                "أيقونة النجمة تُعيّن رئيس الفريق الذي يختار رقم 1 أو 2 في المحاور الجماعية.",
+                                "نقاط كل متسابق تُسجّل لحسابه الفردي وتُحتسب أيضاً لصالح الفريق."
+                            )
+                        )
+                    }
                     items(state.contestants, key = { it.id }) { contestant ->
                         ContestantRowCard(
                             contestant = contestant,

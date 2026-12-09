@@ -68,6 +68,7 @@ import com.example.di.appViewModel
 import com.example.domain.model.Question
 import com.example.presentation.common.components.AppTopBar
 import com.example.presentation.common.components.LoadingIndicator
+import com.example.presentation.common.components.ScreenHelpIconButton
 import com.example.presentation.theme.ErrorCrimson
 import com.example.presentation.theme.SuccessGreen
 
@@ -113,6 +114,16 @@ fun DayPlannerScreen(
                     if (selectedDayId != null) viewModel.selectDay(null) else onBackClick()
                 },
                 actions = {
+                    ScreenHelpIconButton(
+                        title = "دليل المخطط الشهري (30 يوماً)",
+                        description = "يتيح لك المخطط تجهيز أسئلة كل يوم من أيام رمضان الـ 30 مسبقاً أو استخدام التوزيع الذكي.",
+                        bullets = listOf(
+                            "اختر أي يوم (1–30) لإضافة أسئلة محددة لكل فقرة فيه.",
+                            "تُظهر الشاشة تنبيهاً تلقائياً إذا كان السؤال مكرراً أو مستخدماً في يوم آخر.",
+                            "في حال عدم تخصيص أسئلة ليوم معين، تسحب الجلسة أسئلة جديدة من البنك العام تلقائياً."
+                        ),
+                        testTag = "planner_help_button"
+                    )
                     if (selectedDayId != null) {
                         IconButton(onClick = { viewModel.clearDay(selectedDayId) }) {
                             Icon(Icons.Filled.DeleteSweep, contentDescription = "تفريغ اليوم")

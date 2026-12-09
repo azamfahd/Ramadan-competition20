@@ -6,14 +6,18 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Quiz
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Quiz
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -22,7 +26,9 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -38,6 +44,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.RamadanQuizApp
 import com.example.domain.model.DayStatus
+import com.example.domain.model.UserAccessSession
 import com.example.presentation.screens.contestants.AddEditContestantScreen
 import com.example.presentation.screens.contestants.ContestantsScreen
 import com.example.presentation.screens.days.DayPlannerScreen
@@ -47,6 +54,7 @@ import com.example.presentation.screens.display.AudienceDisplayStateHolder
 import com.example.presentation.screens.display.LanHubScreen
 import com.example.presentation.screens.display.TeamClientScreen
 import com.example.presentation.screens.home.HomeScreen
+import com.example.presentation.screens.owner.OwnerAdminScreen
 import com.example.presentation.screens.questions.AddEditQuestionScreen
 import com.example.presentation.screens.questions.ImportQuestionsScreen
 import com.example.presentation.screens.questions.QuestionsListScreen
@@ -58,6 +66,8 @@ import com.example.presentation.screens.session.DaySummaryScreen
 import com.example.presentation.screens.session.SessionWizardScreen
 import com.example.presentation.screens.settings.AuditLogScreen
 import com.example.presentation.screens.settings.BackupScreen
+import com.example.presentation.screens.settings.CompetitionGuideScreen
+import com.example.presentation.screens.settings.SectionConfigScreen
 import com.example.presentation.screens.settings.SettingsScreen
 import com.example.presentation.screens.splash.SplashScreen
 import com.example.presentation.screens.teams.EditTeamScreen
@@ -67,24 +77,47 @@ private data class TopLevelDestination(
     val screen: Screen,
     val label: String,
     val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector
+    val unselectedIcon: ImageVector,
+    val requiresManager: Boolean = false,
+    val requiresOwner: Boolean = false
 )
 
-private val topLevelDestinations = listOf(
+private val allTopLevelDestinations = listOf(
     TopLevelDestination(Screen.Home, "الرئيسية", Icons.Filled.Home, Icons.Outlined.Home),
-    TopLevelDestination(Screen.Days, "الأيام", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
-    TopLevelDestination(Screen.Questions, "الأسئلة", Icons.Filled.Quiz, Icons.Outlined.Quiz),
-    TopLevelDestination(Screen.Leaderboard, "الترتيب", Icons.Filled.EmojiEvents, Icons.Outlined.EmojiEvents)
+    TopLevelDestination(Screen.Days, "الأيام", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth, requiresManager = true),
+    TopLevelDestination(Screen.Questions, "الأسئلة", Icons.Filled.Quiz, Icons.Outlined.Quiz, requiresManager = true),
+    TopLevelDestination(Screen.Leaderboard, "الترتيب", Icons.Filled.EmojiEvents, Icons.Outlined.EmojiEvents),
+    TopLevelDestination(Screen.OwnerAdmin, "المالك", Icons.Filled.AdminPanelSettings, Icons.Outlined.AdminPanelSettings, requiresOwner = true)
 )
-
-private val topLevelRoutes = topLevelDestinations.map { it.screen.route }.toSet()
 
 @Composable
 fun RamadanQuizNavGraph(
-    navController: NavHostController = rememberNavController()
+    navController: NavHostController = rememberNavController(),
+    userAccess: UserAccessSession = UserAccessSession.previewManager(),
+    openSettingsOnLaunch: Boolean = false,
+    onSettingsOpened: () -> Unit = {},
+    onBeforeSettingsGoogleSignIn: () -> Unit = {},
+    onSignOut: () -> Unit = {}
 ) {
+    val initialStartDestination = remember {
+        if (openSettingsOnLaunch) Screen.Home.route else Screen.Splash.route
+    }
+    LaunchedEffect(openSettingsOnLaunch, userAccess.role) {
+        if (openSettingsOnLaunch && userAccess.role.canManageCompetition) {
+            navController.navigate(Screen.Settings.route) {
+                launchSingleTop = true
+            }
+            onSettingsOpened()
+        }
+    }
+
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+    val visibleDestinations = allTopLevelDestinations.filter { dest ->
+        (!dest.requiresManager || userAccess.role.canManageCompetition) &&
+            (!dest.requiresOwner || userAccess.role.canOperateOwnerConsole)
+    }
+    val topLevelRoutes = visibleDestinations.map { it.screen.route }.toSet()
     val showTopLevelNav = currentRoute in topLevelRoutes
     val app = LocalContext.current.applicationContext as? RamadanQuizApp
     val audienceHolder = app?.container?.audienceDisplayHolder ?: AudienceDisplayStateHolder()
@@ -97,7 +130,7 @@ fun RamadanQuizNavGraph(
             bottomBar = {
                 if (showTopLevelNav && !useRail) {
                     NavigationBar {
-                        topLevelDestinations.forEach { dest ->
+                        visibleDestinations.forEach { dest ->
                             val selected = navBackStackEntry?.destination?.hierarchy?.any {
                                 it.route == dest.screen.route
                             } == true
@@ -113,10 +146,18 @@ fun RamadanQuizNavGraph(
                                     }
                                 },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.label
-                                    )
+                                    val iconVec = if (selected) dest.selectedIcon else dest.unselectedIcon
+                                    if (dest.requiresOwner && userAccess.pendingRequestsCount > 0) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge { Text("${userAccess.pendingRequestsCount}") }
+                                            }
+                                        ) {
+                                            Icon(imageVector = iconVec, contentDescription = dest.label)
+                                        }
+                                    } else {
+                                        Icon(imageVector = iconVec, contentDescription = dest.label)
+                                    }
                                 },
                                 label = { Text(dest.label) }
                             )
@@ -132,7 +173,7 @@ fun RamadanQuizNavGraph(
             ) {
                 if (showTopLevelNav && useRail) {
                     NavigationRail {
-                        topLevelDestinations.forEach { dest ->
+                        visibleDestinations.forEach { dest ->
                             val selected = navBackStackEntry?.destination?.hierarchy?.any {
                                 it.route == dest.screen.route
                             } == true
@@ -148,10 +189,18 @@ fun RamadanQuizNavGraph(
                                     }
                                 },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.label
-                                    )
+                                    val iconVec = if (selected) dest.selectedIcon else dest.unselectedIcon
+                                    if (dest.requiresOwner && userAccess.pendingRequestsCount > 0) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge { Text("${userAccess.pendingRequestsCount}") }
+                                            }
+                                        ) {
+                                            Icon(imageVector = iconVec, contentDescription = dest.label)
+                                        }
+                                    } else {
+                                        Icon(imageVector = iconVec, contentDescription = dest.label)
+                                    }
                                 },
                                 label = { Text(dest.label) }
                             )
@@ -161,7 +210,7 @@ fun RamadanQuizNavGraph(
 
                 NavHost(
                     navController = navController,
-                    startDestination = Screen.Splash.route,
+                    startDestination = initialStartDestination,
                     modifier = Modifier.weight(1f)
                 ) {
                     composable(Screen.Splash.route) {
@@ -176,63 +225,113 @@ fun RamadanQuizNavGraph(
 
                     composable(Screen.Home.route) {
                         HomeScreen(
-                            onTeams = { navController.navigate(Screen.Teams.route) },
-                            onQuestions = { navController.navigate(Screen.Questions.route) },
-                            onDays = { navController.navigate(Screen.Days.route) },
-                            onLeaderboard = { navController.navigate(Screen.Leaderboard.route) },
-                            onSettings = { navController.navigate(Screen.Settings.route) },
-                            onStartDay = { dayId ->
-                                navController.navigate(Screen.Session.create(dayId))
+                            onTeams = {
+                                if (userAccess.role.canManageCompetition) navController.navigate(Screen.Teams.route)
                             },
-                            onPlanner = { navController.navigate(Screen.Planner.create()) },
-                            onAnalytics = { navController.navigate(Screen.Analytics.route) },
+                            onQuestions = {
+                                if (userAccess.role.canManageCompetition) navController.navigate(Screen.Questions.route)
+                            },
+                            onDays = {
+                                if (userAccess.role.canManageCompetition) navController.navigate(Screen.Days.route)
+                            },
+                            onLeaderboard = { navController.navigate(Screen.Leaderboard.route) },
+                            onSettings = {
+                                if (userAccess.role.canManageCompetition) navController.navigate(Screen.Settings.route)
+                            },
+                            onStartDay = { dayId ->
+                                if (userAccess.role.canManageCompetition) navController.navigate(Screen.Session.create(dayId))
+                            },
+                            onPlanner = {
+                                if (userAccess.role.canManageCompetition) navController.navigate(Screen.Planner.create())
+                            },
+                            onAnalytics = {
+                                if (userAccess.role.canManageCompetition) navController.navigate(Screen.Analytics.route)
+                            },
                             onAudienceDisplay = { navController.navigate(Screen.AudienceDisplay.route) },
-                            onLanHub = { navController.navigate(Screen.LanHub.route) },
-                            onTeamClient = { navController.navigate(Screen.TeamClient.route) }
+                            onLanHub = {
+                                if (userAccess.role.canManageCompetition) navController.navigate(Screen.LanHub.route)
+                            },
+                            onTeamClient = {
+                                if (userAccess.role.canJoinTeamLan) navController.navigate(Screen.TeamClient.route)
+                            },
+                            onOwnerAdmin = {
+                                if (userAccess.role.canOperateOwnerConsole) navController.navigate(Screen.OwnerAdmin.route)
+                            },
+                            onSectionConfig = {
+                                if (userAccess.role.canManageCompetition) navController.navigate(Screen.SectionConfig.route)
+                            },
+                            onCompetitionGuide = {
+                                navController.navigate(Screen.CompetitionGuide.route)
+                            },
+                            onSignOut = onSignOut,
+                            userAccess = userAccess
                         )
                     }
 
+                    composable(Screen.OwnerAdmin.route) {
+                        if (!userAccess.role.canOperateOwnerConsole) {
+                            RedirectToHome(navController)
+                        } else {
+                            OwnerAdminScreen(
+                                ownerUid = userAccess.uid,
+                                onBackClick = null
+                            )
+                        }
+                    }
+
                     composable(Screen.Teams.route) {
-                        TeamsScreen(
-                            onBack = { navController.popBackStack() },
-                            onTeamClick = { teamId ->
-                                navController.navigate(Screen.Contestants.create(teamId))
-                            },
-                            onEditTeamClick = { teamId ->
-                                navController.navigate(Screen.AddEditTeam.create(teamId))
-                            }
-                        )
+                        if (!userAccess.role.canManageCompetition) {
+                            RedirectToHome(navController)
+                        } else {
+                            TeamsScreen(
+                                onBack = { navController.popBackStack() },
+                                onTeamClick = { teamId ->
+                                    navController.navigate(Screen.Contestants.create(teamId))
+                                },
+                                onEditTeamClick = { teamId ->
+                                    navController.navigate(Screen.AddEditTeam.create(teamId))
+                                }
+                            )
+                        }
                     }
 
                     composable(
                         route = Screen.AddEditTeam.route,
                         arguments = listOf(navArgument("teamId") { type = NavType.IntType })
                     ) { entry ->
-                        val teamId = entry.arguments?.getInt("teamId") ?: 1
-                        EditTeamScreen(
-                            teamId = teamId,
-                            onBack = { navController.popBackStack() }
-                        )
+                        if (!userAccess.role.canManageCompetition) {
+                            RedirectToHome(navController)
+                        } else {
+                            val teamId = entry.arguments?.getInt("teamId") ?: 1
+                            EditTeamScreen(
+                                teamId = teamId,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
                     }
 
                     composable(
                         route = Screen.Contestants.route,
                         arguments = listOf(navArgument("teamId") { type = NavType.IntType })
                     ) { entry ->
-                        val teamId = entry.arguments?.getInt("teamId") ?: 1
-                        ContestantsScreen(
-                            teamId = teamId,
-                            onBack = { navController.popBackStack() },
-                            onAddClick = {
-                                navController.navigate(Screen.AddEditContestant.create(teamId))
-                            },
-                            onEditClick = { contestantId ->
-                                navController.navigate(Screen.AddEditContestant.create(teamId, contestantId))
-                            },
-                            onEditTeamClick = {
-                                navController.navigate(Screen.AddEditTeam.create(teamId))
-                            }
-                        )
+                        if (!userAccess.role.canManageCompetition) {
+                            RedirectToHome(navController)
+                        } else {
+                            val teamId = entry.arguments?.getInt("teamId") ?: 1
+                            ContestantsScreen(
+                                teamId = teamId,
+                                onBack = { navController.popBackStack() },
+                                onAddClick = {
+                                    navController.navigate(Screen.AddEditContestant.create(teamId))
+                                },
+                                onEditClick = { contestantId ->
+                                    navController.navigate(Screen.AddEditContestant.create(teamId, contestantId))
+                                },
+                                onEditTeamClick = {
+                                    navController.navigate(Screen.AddEditTeam.create(teamId))
+                                }
+                            )
+                        }
                     }
 
                     composable(
@@ -245,37 +344,49 @@ fun RamadanQuizNavGraph(
                             }
                         )
                     ) { entry ->
-                        val teamId = entry.arguments?.getInt("teamId") ?: 1
-                        val rawContestantId = entry.arguments?.getInt("contestantId") ?: -1
-                        AddEditContestantScreen(
-                            teamId = teamId,
-                            contestantId = rawContestantId.takeIf { it > 0 },
-                            onBack = { navController.popBackStack() }
-                        )
+                        if (!userAccess.role.canManageCompetition) {
+                            RedirectToHome(navController)
+                        } else {
+                            val teamId = entry.arguments?.getInt("teamId") ?: 1
+                            val rawContestantId = entry.arguments?.getInt("contestantId") ?: -1
+                            AddEditContestantScreen(
+                                teamId = teamId,
+                                contestantId = rawContestantId.takeIf { it > 0 },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
                     }
 
                     composable(Screen.Days.route) {
-                        DaysScreen(
-                            onBack = null,
-                            onDayClick = { dayId, status ->
-                                if (status == DayStatus.COMPLETED) {
-                                    navController.navigate(Screen.DaySummary.create(dayId))
-                                } else {
-                                    navController.navigate(Screen.Session.create(dayId))
-                                }
-                            },
-                            onPlannerClick = { navController.navigate(Screen.Planner.create()) }
-                        )
+                        if (!userAccess.role.canManageCompetition) {
+                            RedirectToHome(navController)
+                        } else {
+                            DaysScreen(
+                                onBack = null,
+                                onDayClick = { dayId, status ->
+                                    if (status == DayStatus.COMPLETED) {
+                                        navController.navigate(Screen.DaySummary.create(dayId))
+                                    } else {
+                                        navController.navigate(Screen.Session.create(dayId))
+                                    }
+                                },
+                                onPlannerClick = { navController.navigate(Screen.Planner.create()) }
+                            )
+                        }
                     }
 
                     composable(Screen.Questions.route) {
-                        QuestionsListScreen(
-                            onBackClick = null,
-                            onAddClick = { navController.navigate(Screen.AddEditQuestion.create()) },
-                            onEditClick = { id -> navController.navigate(Screen.AddEditQuestion.create(id)) },
-                            onImportClick = { navController.navigate(Screen.ImportQuestions.route) },
-                            onPlannerClick = { navController.navigate(Screen.Planner.create()) }
-                        )
+                        if (!userAccess.role.canManageCompetition) {
+                            RedirectToHome(navController)
+                        } else {
+                            QuestionsListScreen(
+                                onBackClick = null,
+                                onAddClick = { navController.navigate(Screen.AddEditQuestion.create()) },
+                                onEditClick = { id -> navController.navigate(Screen.AddEditQuestion.create(id)) },
+                                onImportClick = { navController.navigate(Screen.ImportQuestions.route) },
+                                onPlannerClick = { navController.navigate(Screen.Planner.create()) }
+                            )
+                        }
                     }
 
                     composable(
@@ -287,19 +398,27 @@ fun RamadanQuizNavGraph(
                             }
                         )
                     ) { entry ->
-                        val rawId = entry.arguments?.getInt("questionId") ?: -1
-                        AddEditQuestionScreen(
-                            questionId = rawId.takeIf { it > 0 },
-                            onBackClick = { navController.popBackStack() },
-                            onSaved = { navController.popBackStack() }
-                        )
+                        if (!userAccess.role.canManageCompetition) {
+                            RedirectToHome(navController)
+                        } else {
+                            val rawId = entry.arguments?.getInt("questionId") ?: -1
+                            AddEditQuestionScreen(
+                                questionId = rawId.takeIf { it > 0 },
+                                onBackClick = { navController.popBackStack() },
+                                onSaved = { navController.popBackStack() }
+                            )
+                        }
                     }
 
                     composable(Screen.ImportQuestions.route) {
-                        ImportQuestionsScreen(
-                            onBackClick = { navController.popBackStack() },
-                            onDone = { navController.popBackStack() }
-                        )
+                        if (!userAccess.role.canManageCompetition) {
+                            RedirectToHome(navController)
+                        } else {
+                            ImportQuestionsScreen(
+                                onBackClick = { navController.popBackStack() },
+                                onDone = { navController.popBackStack() }
+                            )
+                        }
                     }
 
                     composable(
@@ -311,18 +430,26 @@ fun RamadanQuizNavGraph(
                             }
                         )
                     ) { entry ->
-                        val rawDayId = entry.arguments?.getInt("dayId") ?: -1
-                        DayPlannerScreen(
-                            initialDayId = rawDayId.takeIf { it in 1..30 },
-                            onBackClick = { navController.popBackStack() }
-                        )
+                        if (!userAccess.role.canManageCompetition) {
+                            RedirectToHome(navController)
+                        } else {
+                            val rawDayId = entry.arguments?.getInt("dayId") ?: -1
+                            DayPlannerScreen(
+                                initialDayId = rawDayId.takeIf { it in 1..30 },
+                                onBackClick = { navController.popBackStack() }
+                            )
+                        }
                     }
 
                     composable(Screen.Leaderboard.route) {
                         LeaderboardScreen(
                             onBack = null,
-                            onExportClick = { navController.navigate(Screen.Export.route) },
-                            onAnalyticsClick = { navController.navigate(Screen.Analytics.route) }
+                            onExportClick = {
+                                if (userAccess.role.canManageCompetition) navController.navigate(Screen.Export.route)
+                            },
+                            onAnalyticsClick = {
+                                if (userAccess.role.canManageCompetition) navController.navigate(Screen.Analytics.route)
+                            }
                         )
                     }
 
@@ -338,38 +465,85 @@ fun RamadanQuizNavGraph(
                     }
 
                     composable(Screen.Analytics.route) {
-                        AnalyticsScreen(
-                            onBackClick = { navController.popBackStack() },
-                            onExportClick = { navController.navigate(Screen.Export.route) }
-                        )
+                        if (!userAccess.role.canManageCompetition) {
+                            RedirectToHome(navController)
+                        } else {
+                            AnalyticsScreen(
+                                onBackClick = { navController.popBackStack() },
+                                onExportClick = { navController.navigate(Screen.Export.route) }
+                            )
+                        }
                     }
 
                     composable(Screen.Export.route) {
-                        ExportScreen(
-                            onBackClick = { navController.popBackStack() }
-                        )
+                        if (!userAccess.role.canManageCompetition) {
+                            RedirectToHome(navController)
+                        } else {
+                            ExportScreen(
+                                onBackClick = { navController.popBackStack() }
+                            )
+                        }
                     }
 
                     composable(Screen.Settings.route) {
-                        SettingsScreen(
+                        if (!userAccess.role.canManageCompetition) {
+                            RedirectToHome(navController)
+                        } else {
+                            SettingsScreen(
+                                onBack = { navController.popBackStack() },
+                                onSectionConfigClick = { navController.navigate(Screen.SectionConfig.route) },
+                                onGuideClick = { navController.navigate(Screen.CompetitionGuide.route) },
+                                onBackupClick = { navController.navigate(Screen.Backup.route) },
+                                onExportClick = { navController.navigate(Screen.Export.route) },
+                                onAuditLogClick = { navController.navigate(Screen.AuditLog.route) },
+                                onAnalyticsClick = { navController.navigate(Screen.Analytics.route) },
+                                onOwnerAdminClick = { navController.navigate(Screen.OwnerAdmin.route) },
+                                onBeforeGoogleSignIn = onBeforeSettingsGoogleSignIn,
+                                onSignOut = onSignOut,
+                                userAccess = userAccess
+                            )
+                        }
+                    }
+
+                    composable(Screen.SectionConfig.route) {
+                        if (!userAccess.role.canManageCompetition) {
+                            RedirectToHome(navController)
+                        } else {
+                            SectionConfigScreen(
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                    }
+
+                    composable(Screen.CompetitionGuide.route) {
+                        CompetitionGuideScreen(
                             onBack = { navController.popBackStack() },
-                            onBackupClick = { navController.navigate(Screen.Backup.route) },
-                            onExportClick = { navController.navigate(Screen.Export.route) },
-                            onAuditLogClick = { navController.navigate(Screen.AuditLog.route) },
-                            onAnalyticsClick = { navController.navigate(Screen.Analytics.route) }
+                            onManageSections = if (userAccess.role.canManageCompetition) {
+                                { navController.navigate(Screen.SectionConfig.route) }
+                            } else {
+                                null
+                            }
                         )
                     }
 
                     composable(Screen.Backup.route) {
-                        BackupScreen(
-                            onBackClick = { navController.popBackStack() }
-                        )
+                        if (!userAccess.role.canManageCompetition) {
+                            RedirectToHome(navController)
+                        } else {
+                            BackupScreen(
+                                onBackClick = { navController.popBackStack() }
+                            )
+                        }
                     }
 
                     composable(Screen.AuditLog.route) {
-                        AuditLogScreen(
-                            onBackClick = { navController.popBackStack() }
-                        )
+                        if (!userAccess.role.canManageCompetition) {
+                            RedirectToHome(navController)
+                        } else {
+                            AuditLogScreen(
+                                onBackClick = { navController.popBackStack() }
+                            )
+                        }
                     }
 
                     composable(Screen.AudienceDisplay.route) {
@@ -380,65 +554,91 @@ fun RamadanQuizNavGraph(
                     }
 
                     composable(Screen.LanHub.route) {
-                        LanHubScreen(
-                            onBackClick = { navController.popBackStack() },
-                            onOpenTeamClient = { navController.navigate(Screen.TeamClient.route) },
-                            onOpenLocalAudienceDisplay = { navController.navigate(Screen.AudienceDisplay.route) }
-                        )
+                        if (!userAccess.role.canManageCompetition) {
+                            RedirectToHome(navController)
+                        } else {
+                            LanHubScreen(
+                                onBackClick = { navController.popBackStack() },
+                                onOpenTeamClient = { navController.navigate(Screen.TeamClient.route) },
+                                onOpenLocalAudienceDisplay = { navController.navigate(Screen.AudienceDisplay.route) }
+                            )
+                        }
                     }
 
                     composable(Screen.TeamClient.route) {
-                        TeamClientScreen(
-                            onBackClick = { navController.popBackStack() }
-                        )
+                        if (!userAccess.role.canJoinTeamLan) {
+                            RedirectToHome(navController)
+                        } else {
+                            TeamClientScreen(
+                                onBackClick = { navController.popBackStack() }
+                            )
+                        }
                     }
 
                     composable(
                         route = Screen.Session.route,
                         arguments = listOf(navArgument("dayId") { type = NavType.IntType })
                     ) { entry ->
-                        val dayId = entry.arguments?.getInt("dayId") ?: 1
-                        SessionWizardScreen(
-                            dayId = dayId,
-                            onBackClick = { navController.popBackStack() },
-                            onFinishDay = { finishedDayId ->
-                                navController.navigate(Screen.DaySummary.create(finishedDayId)) {
-                                    popUpTo(Screen.Session.route) { inclusive = true }
+                        if (!userAccess.role.canManageCompetition) {
+                            RedirectToHome(navController)
+                        } else {
+                            val dayId = entry.arguments?.getInt("dayId") ?: 1
+                            SessionWizardScreen(
+                                dayId = dayId,
+                                onBackClick = { navController.popBackStack() },
+                                onFinishDay = { finishedDayId ->
+                                    navController.navigate(Screen.DaySummary.create(finishedDayId)) {
+                                        popUpTo(Screen.Session.route) { inclusive = true }
+                                    }
+                                },
+                                onOpenAudienceDisplay = {
+                                    navController.navigate(Screen.AudienceDisplay.route)
+                                },
+                                onOpenLanHub = {
+                                    navController.navigate(Screen.LanHub.route)
                                 }
-                            },
-                            onOpenAudienceDisplay = {
-                                navController.navigate(Screen.AudienceDisplay.route)
-                            },
-                            onOpenLanHub = {
-                                navController.navigate(Screen.LanHub.route)
-                            }
-                        )
+                            )
+                        }
                     }
 
                     composable(
                         route = Screen.DaySummary.route,
                         arguments = listOf(navArgument("dayId") { type = NavType.IntType })
                     ) { entry ->
-                        val dayId = entry.arguments?.getInt("dayId") ?: 1
-                        DaySummaryScreen(
-                            dayId = dayId,
-                            onBack = { navController.popBackStack() },
-                            onViewDetails = { dId ->
-                                navController.navigate(Screen.DailyResults.create(dId))
-                            },
-                            onFinish = {
-                                val poppedToDays = navController.popBackStack(
-                                    Screen.Days.route,
-                                    inclusive = false
-                                )
-                                if (!poppedToDays) {
-                                    navController.popBackStack()
+                        if (!userAccess.role.canManageCompetition) {
+                            RedirectToHome(navController)
+                        } else {
+                            val dayId = entry.arguments?.getInt("dayId") ?: 1
+                            DaySummaryScreen(
+                                dayId = dayId,
+                                onBack = { navController.popBackStack() },
+                                onViewDetails = { dId ->
+                                    navController.navigate(Screen.DailyResults.create(dId))
+                                },
+                                onFinish = {
+                                    val poppedToDays = navController.popBackStack(
+                                        Screen.Days.route,
+                                        inclusive = false
+                                    )
+                                    if (!poppedToDays) {
+                                        navController.popBackStack()
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RedirectToHome(navController: NavHostController) {
+    LaunchedEffect(Unit) {
+        navController.navigate(Screen.Home.route) {
+            popUpTo(navController.graph.findStartDestination().id) { inclusive = false }
+            launchSingleTop = true
         }
     }
 }

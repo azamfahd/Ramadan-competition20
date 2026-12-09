@@ -40,6 +40,11 @@
 # --- Domain Models & Entities ---
 -keep class com.example.domain.model.** { *; }
 -keep class com.example.data.local.entity.** { *; }
+-keep class com.example.data.remote.model.** { *; }
+-keepclassmembers class * {
+    @com.google.firebase.firestore.DocumentId <fields>;
+    @com.google.firebase.firestore.ServerTimestamp <fields>;
+}
 
 # --- Keep class names for stack traces ---
 -keepnames class com.example.** { *; }

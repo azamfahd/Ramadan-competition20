@@ -1,16 +1,16 @@
 package com.example.domain.model
 
 enum class SectionType(val labelAr: String) {
-    COLLECTIVE("الفقرة الجماعية"),
-    INDIVIDUAL("الفقرة الفردية"),
-    AXES("فقرة المحاور"),
-    SPECIAL("الفقرة الخاصة"),
-    TRUE_FALSE("صح أم خطأ"),
-    ORDERING("فقرة الترتيب"),
-    SPEED("السؤال المشترك والسرعة"),
-    QURAN_COLLECTIVE("الفقرة القرآنية"),
+    COLLECTIVE("الفقرة الجماعية (5 محاور)"),
+    INDIVIDUAL("الفقرة الفردية (4 أسئلة/متسابق)"),
+    AXES("فقرة التخمين"),
+    SPECIAL("جماعية المحاور وتبادل الدور"),
+    TRUE_FALSE("صح أم خطأ — السرعة"),
+    ORDERING("فقرة الترتيب (10 عناصر)"),
+    SPEED("السؤال المشترك"),
+    QURAN_COLLECTIVE("الفقرة القرآنية الجماعية"),
     TRANSFER("الفقرة القرآنية والتحويل"),
-    FINAL("الفقرة الختامية المفتوحة");
+    FINAL("السؤال الختامي المفتوح");
 
     companion object {
         fun fromDb(value: String): SectionType =

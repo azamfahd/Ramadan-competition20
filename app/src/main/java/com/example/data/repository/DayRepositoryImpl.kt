@@ -4,9 +4,11 @@ import com.example.data.local.dao.DayDao
 import com.example.data.local.dao.SectionDao
 import com.example.data.mapper.DayMapper
 import com.example.data.mapper.toDomain
+import com.example.data.mapper.toEntity
 import com.example.domain.model.Day
 import com.example.domain.model.DayStatus
 import com.example.domain.model.Section
+import com.example.domain.model.SectionDefaults
 import com.example.domain.repository.DayRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -43,5 +45,25 @@ class DayRepositoryImpl(
 
     override suspend fun updateSessionAxis(dayId: Int, axisId: Int?) {
         dayDao.updateSessionAxis(dayId, axisId)
+    }
+
+    override suspend fun updateSection(section: Section) {
+        sectionDao.update(section.toEntity())
+    }
+
+    override suspend fun reorderSections(orderedIds: List<Int>) {
+        val existing = sectionDao.getAll().associateBy { it.id }
+        val updated = orderedIds.mapIndexedNotNull { index, id ->
+            existing[id]?.copy(sortOrder = index + 1)
+        }
+        val remaining = existing.values
+            .filter { it.id !in orderedIds }
+            .sortedBy { it.sortOrder }
+            .mapIndexed { idx, entity -> entity.copy(sortOrder = updated.size + idx + 1) }
+        sectionDao.updateAll(updated + remaining)
+    }
+
+    override suspend fun resetSectionsToDefault() {
+        sectionDao.insertAll(SectionDefaults.defaultSections.map { it.toEntity() })
     }
 }

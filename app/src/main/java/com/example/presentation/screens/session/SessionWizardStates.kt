@@ -13,68 +13,100 @@ enum class S3Step { ANSWER_TEAM_A, ANSWER_TEAM_B, DONE }
 enum class S5Team { TEAM_A, TEAM_B, DONE }
 
 data class Section1State(
+    val sectionConfig: Section? = null,
     val axes: List<Axis> = emptyList(),
     val selectedAxisId: Int? = null,
     val axisQuestionCounts: Map<Int, Int> = emptyMap(),
     val teamAQuestion: Question? = null,
     val teamBQuestion: Question? = null,
+    val selectedChoiceIndex: Int = 0, // 0 = سؤال #1 ، 1 = سؤال #2
     val teamA: Team? = null,
     val teamB: Team? = null,
     val teamAContestants: List<Contestant> = emptyList(),
     val teamBContestants: List<Contestant> = emptyList(),
     val answeredContestantIds: Set<Int> = emptySet(),
+    val teamAAnsweredCurrentAxis: Boolean = false,
+    val teamBAnsweredCurrentAxis: Boolean = false,
+    val completedAxisIds: Set<Int> = emptySet(),
+    val isIndividualMode: Boolean = false,
     val step: S1Step = S1Step.PICK_AXIS,
     val error: String? = null
 )
 
 data class Section2State(
+    val sectionConfig: Section? = null,
     val allContestants: List<Contestant> = emptyList(),
     val remaining: List<Contestant> = emptyList(),
     val answeredIds: Set<Int> = emptySet(),
+    val completedContestantIds: Set<Int> = emptySet(),
+    val slotAnswersByContestant: Map<Int, Map<Int, Boolean>> = emptyMap(),
+    val activeSlotIndex: Int = 0, // 0: حرف, 1: 3 اختيارات, 2: أمثال, 3: قرآن
     val currentContestant: Contestant? = null,
     val availableQuestions: List<Question> = emptyList(),
     val selectedQuestion: Question? = null,
+    val teamAPointsInSec2: Int = 0,
+    val teamBPointsInSec2: Int = 0,
     val step: S2Step = S2Step.PICK_CONTESTANT
 )
 
 data class Section3State(
+    val sectionConfig: Section? = null,
     val teamAQuestion: Question? = null,
     val teamBQuestion: Question? = null,
     val teamAAnswered: Boolean = false,
     val teamBAnswered: Boolean = false,
     val step: S3Step = S3Step.ANSWER_TEAM_A,
     val teamA: Team? = null,
-    val teamB: Team? = null
+    val teamB: Team? = null,
+    val teamAContestants: List<Contestant> = emptyList(),
+    val teamBContestants: List<Contestant> = emptyList(),
+    val answeredContestantIds: Set<Int> = emptySet(),
+    val useCollectiveMode: Boolean = false
 )
 
 data class Section4State(
+    val sectionConfig: Section? = null,
     val questions: List<Question> = emptyList(),
+    val selectedTopic: String = "الكل",
     val selectedQuestion: Question? = null,
     val selectedTeam: Team? = null,
     val teams: List<Team> = emptyList(),
+    val roundsCount: Int = 0,
+    val lastTurnMessage: String? = null,
     val isSubmitted: Boolean = false
 )
 
 data class Section5State(
+    val sectionConfig: Section? = null,
     val statements: List<Question> = emptyList(),
     val teamA: Team? = null,
     val teamB: Team? = null,
+    val teamAContestants: List<Contestant> = emptyList(),
+    val teamBContestants: List<Contestant> = emptyList(),
+    val selectedTeamAContestantId: Int? = null,
+    val selectedTeamBContestantId: Int? = null,
     val teamAAnswers: Map<Int, Boolean> = emptyMap(),
     val teamBAnswers: Map<Int, Boolean> = emptyMap(),
     val currentTeam: S5Team = S5Team.TEAM_A
 )
 
 data class Section6State(
+    val sectionConfig: Section? = null,
     val question: Question? = null,
     val teamA: Team? = null,
     val teamB: Team? = null,
     val firstTeam: Team? = null,
     val firstCorrect: Boolean? = null,
     val secondCorrect: Boolean? = null,
+    val firstTeamPoints: Int = 5,
+    val firstTeamAllCorrectBonus: Boolean = true,
+    val secondTeamPoints: Int = 4,
+    val secondTeamAllCorrectBonus: Boolean = false,
     val isSubmitted: Boolean = false
 )
 
 data class Section7State(
+    val sectionConfig: Section? = null,
     val questions: List<Question> = emptyList(),
     val selectedQuestion: Question? = null,
     val teamA: Team? = null,
@@ -85,6 +117,7 @@ data class Section7State(
 )
 
 data class Section8State(
+    val sectionConfig: Section? = null,
     val questions: List<Question> = emptyList(),
     val selectedQuestion: Question? = null,
     val teamA: Team? = null,
@@ -95,6 +128,7 @@ data class Section8State(
 )
 
 data class Section9State(
+    val sectionConfig: Section? = null,
     val questions: List<Question> = emptyList(),
     val selectedQuestion: Question? = null,
     val teamA: Team? = null,
@@ -106,6 +140,11 @@ data class Section9State(
 data class WizardState(
     val dayId: Int,
     val currentSection: Int = 1,
+    val currentSectionObj: Section? = null,
+    val currentPositionIndex: Int = 0,
+    val orderedSections: List<Section> = emptyList(),
+    val hasNextSection: Boolean = true,
+    val nextSectionName: String? = null,
     val day: Day? = null,
     val sections: List<Section> = emptyList(),
     val teams: List<Team> = emptyList(),
@@ -123,7 +162,10 @@ data class WizardState(
     val isBusy: Boolean = false,
     val totalSections: Int = 9,
     val defaultTimerSeconds: Int = 30,
-    val soundEnabled: Boolean = true
+    val soundEnabled: Boolean = true,
+    val competitionName: String = "المسابقة الرمضانية",
+    val organizerName: String = "حمزة الفهيدي",
+    val hijriYear: String = "1447هـ"
 )
 
 sealed interface WizardEvent {

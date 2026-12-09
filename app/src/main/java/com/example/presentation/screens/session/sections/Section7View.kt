@@ -54,6 +54,7 @@ import kotlin.math.roundToInt
 fun Section7View(
     state: Section7State,
     isBusy: Boolean,
+    nextSectionLabel: String = "التالية",
     onSelectQuestion: (Question) -> Unit,
     onSelectSpeedWinner: (Int?) -> Unit,
     onSubmitTeam: (teamId: Int, isCorrect: Boolean, pointsAwarded: Int) -> Unit,
@@ -70,12 +71,12 @@ fun Section7View(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "الفقرة 7 — السؤال المشترك والسرعة",
+            text = state.sectionConfig?.name ?: "الفقرة 7 — السؤال المشترك",
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.primary
         )
         Text(
-            text = "سؤال مشترك يُقيم فيه كل فريق مستقلاً مع دعم التقييم الجزئي وأفضلية السرعة (+1 إضافية اختيارياً).",
+            text = "سؤال مشترك على الورقة يُقيّم فيه كل فريق حسب الصعوبة وإجابة الورقة مع خيار أفضلية السرعة (+1).",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -249,7 +250,7 @@ fun Section7View(
                     .height(52.dp)
                     .testTag("s7_next_button")
             ) {
-                Text("الانتقال إلى الفقرة 8 (القرآنية) ←")
+                Text("التالي ← $nextSectionLabel")
             }
         } else {
             OutlinedButton(
@@ -259,7 +260,7 @@ fun Section7View(
                     .height(48.dp)
                     .testTag("s7_skip_button")
             ) {
-                Text("تخطي / متابعة للفقرة 8 ←")
+                Text("تخطي / متابعة ← $nextSectionLabel")
             }
         }
     }

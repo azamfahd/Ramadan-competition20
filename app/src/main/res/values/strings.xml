@@ -18,4 +18,13 @@
     <string name="update_notification_title">يتوفر تحديث جديد</string>
     <string name="update_notification_message">الإصدار %1$s جاهز. اضغط لتنزيله، ثم وافق على التثبيت من شاشة Android.</string>
     <string name="update_notification_action">تنزيل التحديث</string>
+    <string name="auth_title">تسجيل الدخول</string>
+    <string name="auth_subtitle">سجّل الدخول بحساب جوجل للوصول إلى المسابقة الرمضانية وطلب التفعيل أو إدارة المشتركين</string>
+    <string name="auth_continue_google">المتابعة عبر حساب جوجل</string>
+    <string name="auth_signing_in">جارٍ تسجيل الدخول…</string>
+    <string name="auth_sign_out">تسجيل الخروج</string>
+    <string name="activation_title">طلب تفعيل البرنامج</string>
+    <string name="activation_submit">إرسال طلب التفعيل</string>
+    <string name="activation_resubmit">تحديث وإعادة إرسال الطلب</string>
+    <string name="owner_dashboard_title">لوحة المالك — الطلبات والمشتركون</string>
 </resources>

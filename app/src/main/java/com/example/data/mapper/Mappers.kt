@@ -18,6 +18,7 @@ import com.example.domain.model.OrderSubmission
 import com.example.domain.model.Question
 import com.example.domain.model.ScoreTransaction
 import com.example.domain.model.Section
+import com.example.domain.model.SectionParticipationMode
 import com.example.domain.model.SectionType
 import com.example.domain.model.SessionAnswer
 import com.example.domain.model.Team
@@ -60,7 +61,28 @@ fun SectionEntity.toDomain(): Section = Section(
     id = id,
     name = name,
     description = description,
-    type = SectionType.fromDb(type)
+    type = SectionType.fromDb(type),
+    sortOrder = sortOrder,
+    isEnabled = isEnabled,
+    participationMode = SectionParticipationMode.fromDb(participationMode),
+    correctPoints = correctPoints,
+    wrongPenalty = wrongPenalty,
+    guideText = guideText,
+    requirementsText = requirementsText
+)
+
+fun Section.toEntity(): SectionEntity = SectionEntity(
+    id = id,
+    name = name,
+    description = description,
+    type = type.name,
+    sortOrder = sortOrder,
+    isEnabled = isEnabled,
+    participationMode = participationMode.name,
+    correctPoints = correctPoints,
+    wrongPenalty = wrongPenalty,
+    guideText = guideText,
+    requirementsText = requirementsText
 )
 
 fun AxisEntity.toDomain(): Axis = Axis(id = id, name = name, sectionId = sectionId)

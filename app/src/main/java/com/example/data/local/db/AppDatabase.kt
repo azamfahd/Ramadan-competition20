@@ -43,7 +43,7 @@ import com.example.data.local.entity.TransferEntity
         QuestionAssignmentEntity::class,
         AuditLogEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 @TypeConverters(Converters::class)

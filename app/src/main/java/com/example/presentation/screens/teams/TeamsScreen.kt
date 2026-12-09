@@ -32,6 +32,8 @@ import com.example.di.appViewModel
 import com.example.presentation.common.components.AppTopBar
 import com.example.presentation.common.components.EmptyState
 import com.example.presentation.common.components.LoadingIndicator
+import com.example.presentation.common.components.ScreenGuideCard
+import com.example.presentation.common.components.ScreenHelpIconButton
 import com.example.presentation.common.components.TeamCard
 
 @Composable
@@ -49,7 +51,24 @@ fun TeamsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     Scaffold(
-        topBar = { AppTopBar(title = "الفرق المتنافسة", onBack = onBack) }
+        topBar = {
+            AppTopBar(
+                title = "الفرق المتنافسة",
+                onBack = onBack,
+                actions = {
+                    ScreenHelpIconButton(
+                        title = "إدارة الفريقين المتنافسين",
+                        description = "تقوم المسابقة الرمضانية على التنافس المباشر بين فريقين طوال 30 يوماً.",
+                        bullets = listOf(
+                            "سمّ الفريق الأول والفريق الثاني واختر لوناً مميزاً لكل فريق عبر أيقونة التعديل.",
+                            "اضغط على بطاقة الفريق لإضافة 6 أو 7 متسابقين (12–14 إجمالاً) وتعيين رئيس الفريق.",
+                            "تُحتسب نقاط كل فريق جماعياً وتُجمع مع نقاط متسابقيه الفردية."
+                        ),
+                        testTag = "teams_help_button"
+                    )
+                }
+            )
+        }
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -81,35 +100,15 @@ fun TeamsScreen(
                     }
 
                     item {
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp),
-                            shape = MaterialTheme.shapes.medium,
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        val totalContestants = state.contestantCounts.values.sum()
+                        ScreenGuideCard(
+                            title = "نظام الفرق حسب الخطة المعتمدة ($totalContestants متسابقاً مسجلاً)",
+                            summary = "تتنافس المسابقة بين فريقين: 6 أو 7 متسابقين في كل فريق (12 إلى 14 فرداً إجمالاً) مع رئيس فريق لكل منهما.",
+                            bullets = listOf(
+                                "اضغط على بطاقة الفريق لعرض وإضافة متسابقيه وتعيين القائد.",
+                                "اضغط على أيقونة التعديل لتسمية الفريق الأول والفريق الثاني واختيار اللون."
                             )
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Info,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = "تتنافس المسابقة بين فريقين أساسيين. اضغط على الفريق لإدارة متسابقيه أو على أيقونة التعديل لتغيير اسمه ولونه.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                        )
                     }
                 }
             }

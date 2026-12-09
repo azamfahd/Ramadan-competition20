@@ -34,10 +34,19 @@ interface SessionRepository {
         teamId: Int,
         isCorrect: Boolean
     ): Long
+    suspend fun submitSection4Round(
+        dayId: Int,
+        questionId: Int,
+        teamId: Int,
+        isCorrect: Boolean,
+        correctPoints: Int,
+        wrongPenalty: Int
+    ): Long
     suspend fun submitSection5Batch(
         dayId: Int,
         teamId: Int,
-        answers: Map<Int, Boolean>
+        answers: Map<Int, Boolean>,
+        contestantId: Int? = null
     ): Int
     suspend fun submitSection6Result(
         dayId: Int,
@@ -46,6 +55,16 @@ interface SessionRepository {
         firstCorrect: Boolean,
         secondTeamId: Int,
         secondCorrect: Boolean
+    )
+    suspend fun submitSection6CustomResult(
+        dayId: Int,
+        questionId: Int,
+        firstTeamId: Int,
+        firstPoints: Int,
+        firstAllCorrectBonus: Boolean,
+        secondTeamId: Int,
+        secondPoints: Int,
+        secondAllCorrectBonus: Boolean
     )
     suspend fun submitSection7Result(
         dayId: Int,

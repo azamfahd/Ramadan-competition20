@@ -64,6 +64,8 @@ import com.example.domain.model.QuestionCategories
 import com.example.domain.model.QuestionType
 import com.example.presentation.common.components.AppTopBar
 import com.example.presentation.common.components.LoadingIndicator
+import com.example.presentation.common.components.ScreenGuideCard
+import com.example.presentation.common.components.ScreenHelpIconButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,7 +105,20 @@ fun AddEditQuestionScreen(
         topBar = {
             AppTopBar(
                 title = if (state.isEditMode) "تعديل سؤال" else "سؤال جديد",
-                onBack = onBackClick
+                onBack = onBackClick,
+                actions = {
+                    ScreenHelpIconButton(
+                        title = "إضافة سؤال متوافق مع الفقرات",
+                        description = "اختر الفقرة المستهدفة ونوع السؤال المناسب لتظهر الحقول المطلوبة تلقائياً:",
+                        bullets = listOf(
+                            "الفقرة 1: حدد أحد المحاور الخمسة (إسلاميات، حرف، منوعات، تاريخ، اليمن).",
+                            "الفقرة 2: اختر (يبدأ بحرف) أو (اختيارات 3 خيارات) أو (أمثال مباشر) أو (قرآني).",
+                            "الفقرة 4: اختر (اختيارات من متعدد) بـ 4 اختيارات لفقرات إسلاميات وتاريخ ومنوعات.",
+                            "الفقرة 5: اختر (صح أم خطأ) • الفقرة 6: (ترتيب) • الفقرة 8: (قرآني)."
+                        ),
+                        testTag = "add_edit_question_help_button"
+                    )
+                }
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
@@ -125,6 +140,18 @@ fun AddEditQuestionScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    val primarySecId = state.selectedSectionIds.minOrNull() ?: 1
+                    val selectedSectionObj = state.sections.firstOrNull { it.id == primarySecId }
+                    if (selectedSectionObj != null) {
+                        ScreenGuideCard(
+                            title = "متطلبات الفقرة $primarySecId: ${selectedSectionObj.name}",
+                            summary = selectedSectionObj.requirementsText.ifBlank { selectedSectionObj.description },
+                            bullets = listOfNotNull(
+                                selectedSectionObj.guideText.takeIf { it.isNotBlank() }
+                            )
+                        )
+                    }
+
                     // --- Card 1: Classification & Section Dropdowns ---
                     Card(
                         shape = MaterialTheme.shapes.large,

@@ -1,0 +1,462 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const OWNER_UID = "owner_uid_1";
+const OWNER_EMAIL = "azamalhamady26@gmail.com";
+const SECONDARY_OWNER_UID = "owner_uid_2";
+const SECONDARY_OWNER_EMAIL = "azamfahd25@gmail.com";
+const ALICE_UID = "alice_123";
+const ALICE_EMAIL = "alice@example.com";
+const BOB_UID = "bob_456";
+const BOB_EMAIL = "bob@example.com";
+
+const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+function validPendingPayload(uid, email, overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  return {
+    userId: uid,
+    displayName: "المستخدم التجريبي",
+    email,
+    organizationName: "مسابقة رمضان",
+    note: "أرجو التفعيل",
+    requestedRole: "MANAGER",
+    approvedRole: "NONE",
+    requestedPlan: "ONE_MONTH",
+    requestedDays: 30,
+    approvedDays: 0,
+    status: "PENDING",
+    rejectionReason: "",
+    usedTrial: false,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function validTrialPayload(uid, email, overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  const expires = new Date(Date.now() + 3 * 86400000 - 5000);
+  return {
+    userId: uid,
+    displayName: "مستخدم التجربة",
+    email,
+    organizationName: "مسابقة الحي",
+    note: "تجربة مجانية",
+    requestedRole: "MANAGER",
+    approvedRole: "MANAGER",
+    requestedPlan: "TRIAL_3_DAYS",
+    requestedDays: 3,
+    approvedDays: 3,
+    status: "APPROVED",
+    rejectionReason: "",
+    usedTrial: true,
+    createdAt: now,
+    updatedAt: now,
+    activatedAt: now,
+    expiresAt: expires,
+    ...overrides,
+  };
+}
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+test("Unauthenticated user cannot read, list, or write activations or admins", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("activations").get());
+  await assertFails(unauthDb.collection("activations").doc(ALICE_UID).get());
+  await assertFails(
+    unauthDb.collection("activations").doc(ALICE_UID).set(validPendingPayload(ALICE_UID, ALICE_EMAIL))
+  );
+  await assertFails(unauthDb.collection("admins").doc(OWNER_UID).get());
+});
+
+test("User can create own PENDING activation request and read own doc, but cannot list all or read another user", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: ALICE_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: BOB_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("activations").doc(ALICE_UID).set(validPendingPayload(ALICE_UID, ALICE_EMAIL))
+  );
+  await assertSucceeds(aliceDb.collection("activations").doc(ALICE_UID).get());
+
+  // Cross-user read & collection list denied
+  await assertFails(bobDb.collection("activations").doc(ALICE_UID).get());
+  await assertFails(aliceDb.collection("activations").get());
+  await assertFails(bobDb.collection("activations").get());
+});
+
+test("Privilege escalation & shadow fields are rejected on create and update", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: ALICE_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  // Cannot self-approve non-trial plan on create
+  await assertFails(
+    aliceDb.collection("activations").doc(ALICE_UID).set(
+      validPendingPayload(ALICE_UID, ALICE_EMAIL, {
+        status: "APPROVED",
+        approvedRole: "MANAGER",
+        approvedDays: 365,
+      })
+    )
+  );
+
+  // Cannot include @DocumentId `id` or ghost field
+  await assertFails(
+    aliceDb.collection("activations").doc(ALICE_UID).set(
+      validPendingPayload(ALICE_UID, ALICE_EMAIL, { id: ALICE_UID })
+    )
+  );
+  await assertFails(
+    aliceDb.collection("activations").doc(ALICE_UID).set(
+      validPendingPayload(ALICE_UID, ALICE_EMAIL, { isVerified: true })
+    )
+  );
+
+  // Valid create succeeds
+  await assertSucceeds(
+    aliceDb.collection("activations").doc(ALICE_UID).set(validPendingPayload(ALICE_UID, ALICE_EMAIL))
+  );
+
+  // Cannot self-approve via update
+  await assertFails(
+    aliceDb.collection("activations").doc(ALICE_UID).update({
+      status: "APPROVED",
+      approvedRole: "OWNER",
+      approvedDays: 999,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Cannot tamper with createdAt
+  await assertFails(
+    aliceDb.collection("activations").doc(ALICE_UID).update({
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Spoofed unverified owner email is rejected", async () => {
+  const spoofDb = testEnv.authenticatedContext("attacker_uid", {
+    email: OWNER_EMAIL,
+    email_verified: false,
+  }).firestore();
+  const spoofSecondaryDb = testEnv.authenticatedContext("attacker_uid_2", {
+    email: SECONDARY_OWNER_EMAIL,
+    email_verified: false,
+  }).firestore();
+
+  await assertFails(spoofDb.collection("activations").get());
+  await assertFails(spoofSecondaryDb.collection("activations").get());
+});
+
+test("Secondary owner account azamfahd25@gmail.com has full owner access", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: ALICE_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const secondaryOwnerDb = testEnv.authenticatedContext(SECONDARY_OWNER_UID, {
+    email: "AzamFahd25@gmail.com",
+    email_verified: true,
+  }).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("activations").doc(ALICE_UID).set(validPendingPayload(ALICE_UID, ALICE_EMAIL))
+  );
+  await assertSucceeds(secondaryOwnerDb.collection("activations").get());
+  await assertSucceeds(
+    secondaryOwnerDb.collection("activations").doc(ALICE_UID).update({
+      approvedRole: "MANAGER",
+      approvedDays: 30,
+      status: "APPROVED",
+      rejectionReason: "",
+      activatedAt: new Date(Date.now() - 1000),
+      expiresAt: new Date(Date.now() + 30 * 86400000),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+
+test("Verified owner can list requests, approve with expiry, reject, suspend, and manage roles", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: ALICE_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, {
+    email: OWNER_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("activations").doc(ALICE_UID).set(validPendingPayload(ALICE_UID, ALICE_EMAIL))
+  );
+
+  // Owner lists all activations & pending count (matches Kotlin ActivationRepository queries)
+  await assertSucceeds(ownerDb.collection("activations").orderBy("updatedAt", "desc").get());
+  await assertSucceeds(ownerDb.collection("activations").where("status", "==", "PENDING").get());
+
+  // Owner approves for 180 days as TEAM_LEADER
+  const now = new Date(Date.now() - 1000);
+  const expires = new Date(Date.now() + 180 * 86400000);
+  await assertSucceeds(
+    ownerDb.collection("activations").doc(ALICE_UID).update({
+      approvedRole: "TEAM_LEADER",
+      approvedDays: 180,
+      status: "APPROVED",
+      rejectionReason: "",
+      activatedAt: now,
+      expiresAt: expires,
+      updatedAt: now,
+    })
+  );
+
+  // Active user cannot reset own APPROVED request while still valid
+  await assertFails(
+    aliceDb.collection("activations").doc(ALICE_UID).update({
+      requestedRole: "MANAGER",
+      status: "PENDING",
+      approvedRole: "NONE",
+      approvedDays: 0,
+      rejectionReason: "",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Owner suspends Alice
+  await assertSucceeds(
+    ownerDb.collection("activations").doc(ALICE_UID).update({
+      status: "SUSPENDED",
+      rejectionReason: "انتهت الصلاحية",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Suspended user cannot self-resubmit
+  await assertFails(
+    aliceDb.collection("activations").doc(ALICE_UID).update({
+      status: "PENDING",
+      approvedRole: "NONE",
+      approvedDays: 0,
+      rejectionReason: "",
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});
+
+test("Rejected or expired user can resubmit activation request", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: ALICE_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, {
+    email: OWNER_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("activations").doc(ALICE_UID).set(validPendingPayload(ALICE_UID, ALICE_EMAIL))
+  );
+  await assertSucceeds(
+    ownerDb.collection("activations").doc(ALICE_UID).update({
+      status: "REJECTED",
+      rejectionReason: "يرجى توضيح اسم المسابقة",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("activations").doc(ALICE_UID).update({
+      displayName: "عمر المعدل",
+      organizationName: "مسابقة الحي",
+      note: "تم التوضيح",
+      requestedRole: "CONTESTANT",
+      requestedPlan: "ONE_YEAR",
+      requestedDays: 365,
+      approvedRole: "NONE",
+      approvedDays: 0,
+      status: "PENDING",
+      rejectionReason: "",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("3-day free trial: allows one-time 3-day self-activation, blocks OWNER role, blocks duration tampering, and blocks second trial after expiry", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: ALICE_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: BOB_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, {
+    email: OWNER_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  // Reject OWNER self-trial
+  await assertFails(
+    aliceDb.collection("activations").doc(ALICE_UID).set(
+      validTrialPayload(ALICE_UID, ALICE_EMAIL, {
+        approvedRole: "OWNER",
+      })
+    )
+  );
+
+  // Reject trial longer than 73h
+  await assertFails(
+    aliceDb.collection("activations").doc(ALICE_UID).set(
+      validTrialPayload(ALICE_UID, ALICE_EMAIL, {
+        expiresAt: new Date(Date.now() + 10 * 86400000),
+      })
+    )
+  );
+
+  // Reject trial claiming approvedDays != 3
+  await assertFails(
+    aliceDb.collection("activations").doc(ALICE_UID).set(
+      validTrialPayload(ALICE_UID, ALICE_EMAIL, {
+        approvedDays: 30,
+      })
+    )
+  );
+
+  // Valid 3-day free trial creation succeeds
+  await assertSucceeds(
+    aliceDb.collection("activations").doc(ALICE_UID).set(validTrialPayload(ALICE_UID, ALICE_EMAIL))
+  );
+
+  // Bob creates a PENDING request first, then upgrades to his one-time 3-day trial
+  await assertSucceeds(
+    bobDb.collection("activations").doc(BOB_UID).set(validPendingPayload(BOB_UID, BOB_EMAIL))
+  );
+  await assertSucceeds(
+    bobDb.collection("activations").doc(BOB_UID).update({
+      displayName: "بوب التجريبي",
+      organizationName: "مسابقة المسجد",
+      note: "بدء التجربة",
+      requestedRole: "TEAM_LEADER",
+      approvedRole: "TEAM_LEADER",
+      requestedPlan: "TRIAL_3_DAYS",
+      requestedDays: 3,
+      approvedDays: 3,
+      status: "APPROVED",
+      rejectionReason: "",
+      usedTrial: true,
+      activatedAt: new Date(Date.now() - 1000),
+      expiresAt: new Date(Date.now() + 3 * 86400000 - 5000),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Simulate Bob's trial expiring via security context with admin bypass
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("activations").doc(BOB_UID).update({
+      expiresAt: new Date(Date.now() - 60000),
+    });
+  });
+
+  // Bob CANNOT reset usedTrial back to false while submitting renewal
+  await assertFails(
+    bobDb.collection("activations").doc(BOB_UID).update({
+      displayName: "بوب",
+      organizationName: "مسابقة المسجد",
+      note: "تجديد",
+      requestedRole: "TEAM_LEADER",
+      requestedPlan: "ONE_MONTH",
+      requestedDays: 30,
+      approvedRole: "NONE",
+      approvedDays: 0,
+      status: "PENDING",
+      rejectionReason: "",
+      usedTrial: false,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Bob CAN submit a normal PENDING renewal request (which preserves usedTrial: true)
+  await assertSucceeds(
+    bobDb.collection("activations").doc(BOB_UID).update({
+      displayName: "بوب",
+      organizationName: "مسابقة المسجد",
+      note: "تجديد شهر",
+      requestedRole: "TEAM_LEADER",
+      requestedPlan: "ONE_MONTH",
+      requestedDays: 30,
+      approvedRole: "NONE",
+      approvedDays: 0,
+      status: "PENDING",
+      rejectionReason: "",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Now Bob has status PENDING AND usedTrial == true -> cannot start a second 3-day trial!
+  await assertFails(
+    bobDb.collection("activations").doc(BOB_UID).update({
+      requestedPlan: "TRIAL_3_DAYS",
+      requestedDays: 3,
+      approvedDays: 3,
+      approvedRole: "TEAM_LEADER",
+      status: "APPROVED",
+      usedTrial: true,
+      activatedAt: new Date(Date.now() - 100),
+      expiresAt: new Date(Date.now() + 3 * 86400000 - 5000),
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // Owner approves Bob's renewal request
+  await assertSucceeds(
+    ownerDb.collection("activations").doc(BOB_UID).update({
+      approvedRole: "TEAM_LEADER",
+      approvedDays: 30,
+      status: "APPROVED",
+      rejectionReason: "",
+      activatedAt: new Date(Date.now() - 50),
+      expiresAt: new Date(Date.now() + 30 * 86400000),
+      updatedAt: new Date(Date.now() - 50),
+    })
+  );
+});
+

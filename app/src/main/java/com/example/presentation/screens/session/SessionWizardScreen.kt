@@ -1,15 +1,15 @@
 package com.example.presentation.screens.session
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -57,6 +57,7 @@ import com.example.domain.model.Question
 import com.example.presentation.common.components.ConfirmDialog
 import com.example.presentation.common.components.EmptyState
 import com.example.presentation.common.components.LoadingIndicator
+import com.example.presentation.common.components.SectionHelpBanner
 import com.example.presentation.common.components.parseHexColor
 import com.example.presentation.screens.session.sections.PlaceholderSection
 import com.example.presentation.screens.session.sections.Section1View
@@ -104,7 +105,9 @@ fun SessionWizardScreen(
             submitSection9 = it.useCases.submitSection9,
             observeDayAssignments = it.repositories.plannerRepository::observeDayAssignments,
             getSettings = it.useCases.getSettings,
-            auditRepository = it.repositories.auditRepository
+            auditRepository = it.repositories.auditRepository,
+            submitSection4Round = it.useCases.submitSection4Round,
+            submitSection6Custom = it.useCases.submitSection6Custom
         )
     }
 ) {
@@ -159,7 +162,7 @@ fun SessionWizardScreen(
 
     LaunchedEffect(state, timerSecondsLeft, timerRunning, showAudienceAnswer) {
         val holder = audienceHolder ?: return@LaunchedEffect
-        val currentSec = state.sections.firstOrNull { it.id == state.currentSection }
+        val currentSec = state.currentSectionObj
         val activeQuestion = activeQuestionForSync
         val activeTeamName: String? = when (state.currentSection) {
             1 -> if (state.section1.step == S1Step.ANSWER_TEAM_B) state.section1.teamB?.name else state.section1.teamA?.name
@@ -174,8 +177,10 @@ fun SessionWizardScreen(
         }
         holder.update { prev ->
             prev.copy(
+                competitionName = "${state.competitionName} • ${state.hijriYear}",
+                organizerName = state.organizerName,
                 dayId = state.dayId,
-                sectionNumber = state.currentSection,
+                sectionNumber = state.currentPositionIndex + 1,
                 sectionName = currentSec?.name ?: "الفقرة ${state.currentSection}",
                 questionText = activeQuestion?.text,
                 questionType = activeQuestion?.questionType?.name ?: "DIRECT",
@@ -201,17 +206,22 @@ fun SessionWizardScreen(
         }
     }
 
+    val nextAction: () -> Unit = {
+        if (state.hasNextSection) viewModel.nextSection() else onFinishDay(state.dayId)
+    }
+    val nextLabel = state.nextSectionName ?: "إنهاء اليوم والملخص"
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Column {
                         Text(
-                            text = "يوم ${state.dayId} — الفقرة ${state.currentSection}/${state.totalSections}",
+                            text = "يوم ${state.dayId} — ${state.currentPositionIndex + 1}/${state.totalSections}",
                             style = MaterialTheme.typography.titleMedium
                         )
                         LinearProgressIndicator(
-                            progress = { state.currentSection / state.totalSections.toFloat() },
+                            progress = { (state.currentPositionIndex + 1) / state.totalSections.coerceAtLeast(1).toFloat() },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 4.dp)
@@ -380,6 +390,26 @@ fun SessionWizardScreen(
                 }
             }
 
+            // Ordered Sections Quick-Jump Strip
+            if (state.orderedSections.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    state.orderedSections.forEachIndexed { idx, sec ->
+                        FilterChip(
+                            selected = sec.id == state.currentSection,
+                            onClick = { viewModel.advanceToSection(sec.id) },
+                            label = { Text("${idx + 1}. ${sec.name}") },
+                            modifier = Modifier.testTag("wizard_section_chip_${sec.id}")
+                        )
+                    }
+                }
+            }
+
             val lanStatus = lanStatusState?.value
             if (lanStatus != null && lanStatus.isRunning) {
                 Surface(
@@ -434,6 +464,14 @@ fun SessionWizardScreen(
                 }
             }
 
+            // Contextual Section Guide Banner
+            state.currentSectionObj?.let { sec ->
+                SectionHelpBanner(
+                    section = sec,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                )
+            }
+
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -447,97 +485,112 @@ fun SessionWizardScreen(
                         1 -> if (state.section1.axes.isEmpty()) {
                             EmptyState(
                                 icon = Icons.Filled.Info,
-                                title = "لا توجد أسئلة للفقرة 1",
-                                subtitle = "أضف أسئلة للفقرة 1 من بنك الأسئلة أولًا، أو تخطَّ هذه الفقرة.",
+                                title = "لا توجد محاور للفقرة 1",
+                                subtitle = "أضف محاور أو أسئلة للفقرة 1 من بنك الأسئلة، أو تخطَّ هذه الفقرة.",
                                 actionText = "تخطي الفقرة",
-                                onAction = viewModel::nextSection
+                                onAction = nextAction
                             )
                         } else {
                             Section1View(
                                 state = state.section1,
                                 isBusy = state.isBusy,
+                                nextSectionLabel = nextLabel,
                                 onSelectAxis = viewModel::selectAxis,
+                                onSelectQuestionChoice = viewModel::selectSection1QuestionChoice,
                                 onResetAxis = viewModel::resetAxisSelection,
+                                onSubmitTeamDecision = viewModel::submitSection1TeamDecision,
                                 onSubmitAnswer = viewModel::submitSection1Answer,
                                 onNextAfterTeamA = viewModel::nextAfterTeamA,
                                 onBackToTeamA = viewModel::backToTeamA,
-                                onNextAfterTeamB = viewModel::nextAfterTeamB
+                                onNextAfterTeamB = {
+                                    if (state.hasNextSection) viewModel.nextAfterTeamB() else onFinishDay(state.dayId)
+                                },
+                                onFinishSection = nextAction
                             )
                         }
                         2 -> Section2View(
                             state = state.section2,
                             isBusy = state.isBusy,
+                            nextSectionLabel = nextLabel,
                             onPickContestant = viewModel::pickSection2Contestant,
+                            onSelectSlot = viewModel::selectSection2Slot,
                             onPickQuestion = viewModel::pickSection2Question,
-                            onSubmitAnswer = viewModel::submitSection2Answer,
+                            onSubmitAnswer = viewModel::submitSection2SlotAnswer,
                             onCancel = viewModel::cancelSection2Current,
-                            onFinish = viewModel::finishSection2
+                            onFinish = nextAction
                         )
                         3 -> Section3View(
                             state = state.section3,
                             isBusy = state.isBusy,
+                            nextSectionLabel = nextLabel,
+                            onToggleMode = viewModel::toggleSection3Mode,
+                            onSubmitContestantGuess = viewModel::submitSection3ContestantGuess,
                             onSubmit = viewModel::submitSection3Answer,
-                            onNext = viewModel::finishSection3
+                            onNext = nextAction
                         )
                         4 -> Section4View(
                             state = state.section4,
                             isBusy = state.isBusy,
+                            nextSectionLabel = nextLabel,
+                            onSelectTopic = viewModel::selectSection4Topic,
                             onSelectQuestion = viewModel::selectSection4Question,
                             onSelectTeam = viewModel::selectSection4Team,
                             onSubmit = viewModel::submitSection4,
-                            onNext = viewModel::finishSection4
+                            onNext = nextAction
                         )
                         5 -> Section5View(
                             state = state.section5,
                             isBusy = state.isBusy,
+                            nextSectionLabel = nextLabel,
+                            onSelectContestant = viewModel::selectSection5Contestant,
                             onSetAnswer = viewModel::setSection5Answer,
                             onSubmitTeam = viewModel::submitSection5CurrentTeam,
-                            onNext = viewModel::finishSection5
+                            onNext = nextAction
                         )
                         6 -> Section6View(
                             state = state.section6,
                             isBusy = state.isBusy,
+                            nextSectionLabel = nextLabel,
                             onSetFirstTeam = viewModel::setSection6FirstTeam,
-                            onSetFirstCorrect = viewModel::setSection6FirstCorrect,
-                            onSetSecondCorrect = viewModel::setSection6SecondCorrect,
+                            onSetTeamPoints = viewModel::setSection6TeamPoints,
+                            onSetFirstBonus = viewModel::setSection6FirstBonus,
                             onSubmit = viewModel::submitSection6,
-                            onNext = viewModel::finishSection6
+                            onNext = nextAction
                         )
                         7 -> Section7View(
                             state = state.section7,
                             isBusy = state.isBusy,
+                            nextSectionLabel = nextLabel,
                             onSelectQuestion = viewModel::selectSection7Question,
                             onSelectSpeedWinner = viewModel::selectSection7SpeedWinner,
                             onSubmitTeam = viewModel::submitSection7Team,
-                            onNext = viewModel::finishSection7
+                            onNext = nextAction
                         )
                         8 -> Section8View(
                             state = state.section8,
                             isBusy = state.isBusy,
+                            nextSectionLabel = nextLabel,
                             onSelectQuestion = viewModel::selectSection8Question,
                             onSubmitTeam = viewModel::submitSection8Team,
                             onTransferPoints = viewModel::submitSection8Transfer,
-                            onNext = viewModel::finishSection8
+                            onNext = nextAction
                         )
                         9 -> Section9View(
                             state = state.section9,
                             isBusy = state.isBusy,
+                            hasNextSection = state.hasNextSection,
+                            nextSectionLabel = nextLabel,
                             onSelectQuestion = viewModel::selectSection9Question,
                             onSubmitTeam = viewModel::submitSection9Team,
+                            onNext = nextAction,
                             onFinishDay = { onFinishDay(state.dayId) }
                         )
                         else -> {
-                            val secName = state.sections.firstOrNull { it.id == state.currentSection }?.name
+                            val secName = state.currentSectionObj?.name
                             PlaceholderSection(
                                 sectionNumber = state.currentSection,
                                 sectionName = secName,
-                                onNext = {
-                                    if (state.currentSection >= state.totalSections) {
-                                        onFinishDay(state.dayId)
-                                    } else {
-                                        viewModel.nextSection()
-                                    }
-                                }
+                                onNext = nextAction
                             )
                         }
                     }

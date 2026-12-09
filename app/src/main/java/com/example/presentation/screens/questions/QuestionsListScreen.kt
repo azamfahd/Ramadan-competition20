@@ -67,6 +67,7 @@ import com.example.presentation.common.components.AppTopBar
 import com.example.presentation.common.components.ConfirmDialog
 import com.example.presentation.common.components.EmptyState
 import com.example.presentation.common.components.LoadingIndicator
+import com.example.presentation.common.components.ScreenHelpIconButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -131,6 +132,18 @@ fun QuestionsListScreen(
                             contentDescription = "استيراد ذكي للأسئلة"
                         )
                     }
+                    ScreenHelpIconButton(
+                        title = "دليل بنك الأسئلة حسب الفقرات",
+                        description = "تُوزع الأسئلة في البنك حسب الفقرة ونوع السؤال لتظهر تلقائياً في الجلسة:",
+                        bullets = listOf(
+                            "الفقرة 1 (الجماعية): 10 أسئلة (سؤالان لكل محور: إسلاميات، حرف، منوعات، تاريخ، اليمن).",
+                            "الفقرة 2 (الفردية): 4 أنواع لكل متسابق (حرف، 3 اختيارات، أمثال، قرآن) بإجمالي 56 سؤالاً أو شفهياً.",
+                            "الفقرة 3 (التخمين): سؤال تخمين لكل فريق.",
+                            "الفقرة 4 (تبادل الدور): أسئلة من 4 اختيارات في إسلاميات وتاريخ ومنوعات.",
+                            "الفقرة 5 (صح/خطأ): 5 عبارات يومياً • الفقرة 6 (الترتيب): 10 عناصر • الفقرات 7–9: مشترك، قرآني، مفتوح."
+                        ),
+                        testTag = "questions_help_button"
+                    )
                 }
             )
         },

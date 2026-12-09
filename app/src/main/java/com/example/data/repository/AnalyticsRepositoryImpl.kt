@@ -166,7 +166,8 @@ class AnalyticsRepositoryImpl(
                     )
                 }
 
-            val sectionComparisons = (1..9).map { secId ->
+            val orderedSectionIds = if (meta.sections.isNotEmpty()) meta.sections.map { it.id } else (1..9).toList()
+            val sectionComparisons = orderedSectionIds.map { secId ->
                 val secAnswers = answersBySection[secId].orEmpty()
                 var aPts = 0
                 var bPts = 0

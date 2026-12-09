@@ -81,6 +81,7 @@ import com.example.data.io.ParseError
 import com.example.data.io.ParsedQuestion
 import com.example.di.appViewModel
 import com.example.presentation.common.components.AppTopBar
+import com.example.presentation.common.components.ScreenHelpIconButton
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -151,7 +152,24 @@ fun ImportQuestionsScreen(
     }
 
     Scaffold(
-        topBar = { AppTopBar(title = "الاستيراد الذكي للأسئلة", onBack = onBackClick) },
+        topBar = {
+            AppTopBar(
+                title = "الاستيراد الذكي للأسئلة",
+                onBack = onBackClick,
+                actions = {
+                    ScreenHelpIconButton(
+                        title = "دليل الاستيراد الذكي للأسئلة",
+                        description = "يمكنك استيراد الأسئلة دفعة واحدة من ملفات CSV / Excel / JSON / TXT أو لصقها نصياً.",
+                        bullets = listOf(
+                            "التعرف الذكي يصنّف نوع السؤال (خيارات، صح وخطأ، قرآني، حرف، أمثال، تخمين) والفقرة المناسبة.",
+                            "يمكنك تثبيت رقم الفقرة أو ترك التصنيف تلقائياً ثم توزيع الأسئلة على الـ 30 يوماً.",
+                            "استخدم أزرار القوالب الجاهزة أسفل الشاشة للحصول على ملف نموذجي متوافق."
+                        ),
+                        testTag = "import_help_button"
+                    )
+                }
+            )
+        },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
         Box(

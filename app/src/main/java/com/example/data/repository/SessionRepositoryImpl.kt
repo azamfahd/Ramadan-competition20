@@ -59,6 +59,7 @@ class SessionRepositoryImpl(
         penalty: Int,
         reason: String
     ): Long = db.withTransaction {
+        val awarded = if (isCorrect) points else penalty
         val answerId = sessionAnswerDao.insert(
             SessionAnswerEntity(
                 dayId = dayId,
@@ -67,12 +68,12 @@ class SessionRepositoryImpl(
                 teamId = teamId,
                 contestantId = contestantId,
                 isCorrect = isCorrect,
-                pointsAwarded = if (isCorrect) points else penalty
+                pointsAwarded = awarded
             )
         )
 
-        val event = if (isCorrect) {
-            ScoreEvent.CorrectAnswer(
+        if (isCorrect && points > 0) {
+            val event = ScoreEvent.CorrectAnswer(
                 dayId = dayId,
                 sectionId = sectionId,
                 questionId = questionId,
@@ -82,8 +83,12 @@ class SessionRepositoryImpl(
                 reason = reason,
                 relatedAnswerId = answerId
             )
-        } else {
-            ScoreEvent.WrongAnswer(
+            when (val result = scoreEngine.apply(event)) {
+                is ScoreResult.Failure -> error(result.message)
+                is ScoreResult.Success -> Unit
+            }
+        } else if (!isCorrect && penalty < 0) {
+            val event = ScoreEvent.WrongAnswer(
                 dayId = dayId,
                 sectionId = sectionId,
                 questionId = questionId,
@@ -93,12 +98,12 @@ class SessionRepositoryImpl(
                 reason = reason,
                 relatedAnswerId = answerId
             )
+            when (val result = scoreEngine.apply(event)) {
+                is ScoreResult.Failure -> error(result.message)
+                is ScoreResult.Success -> Unit
+            }
         }
-
-        when (val result = scoreEngine.apply(event)) {
-            is ScoreResult.Failure -> error(result.message)
-            is ScoreResult.Success -> answerId
-        }
+        answerId
     }
 
     override suspend fun submitSection3Answer(
@@ -208,10 +213,72 @@ class SessionRepositoryImpl(
         }
     }
 
+    override suspend fun submitSection4Round(
+        dayId: Int,
+        questionId: Int,
+        teamId: Int,
+        isCorrect: Boolean,
+        correctPoints: Int,
+        wrongPenalty: Int
+    ): Long = db.withTransaction {
+        val pts = correctPoints.coerceAtLeast(1)
+        val pen = if (wrongPenalty <= 0) wrongPenalty else -kotlin.math.abs(wrongPenalty)
+        val awarded = if (isCorrect) pts else pen
+
+        val answerId = sessionAnswerDao.insert(
+            SessionAnswerEntity(
+                dayId = dayId,
+                sectionId = 4,
+                questionId = questionId,
+                teamId = teamId,
+                contestantId = null,
+                isCorrect = isCorrect,
+                pointsAwarded = awarded
+            )
+        )
+
+        if (isCorrect && pts > 0) {
+            val event = ScoreEvent.CorrectAnswer(
+                dayId = dayId,
+                sectionId = 4,
+                questionId = questionId,
+                contestantId = null,
+                teamId = teamId,
+                points = pts,
+                reason = "إجابة صحيحة - جماعية المحاور (ف4)",
+                relatedAnswerId = answerId
+            )
+            when (val result = scoreEngine.apply(event)) {
+                is ScoreResult.Failure -> error(result.message)
+                is ScoreResult.Success -> Unit
+            }
+        } else if (!isCorrect && pen < 0) {
+            val event = ScoreEvent.WrongAnswer(
+                dayId = dayId,
+                sectionId = 4,
+                questionId = questionId,
+                contestantId = null,
+                teamId = teamId,
+                penalty = pen,
+                reason = "إجابة خاطئة وتبادل الدور - فقرة 4",
+                relatedAnswerId = answerId
+            )
+            when (val result = scoreEngine.apply(event)) {
+                is ScoreResult.Failure -> error(result.message)
+                is ScoreResult.Success -> Unit
+            }
+        }
+        if (isCorrect && questionId > 0) {
+            questionDao.markUsed(questionId, true)
+        }
+        answerId
+    }
+
     override suspend fun submitSection5Batch(
         dayId: Int,
         teamId: Int,
-        answers: Map<Int, Boolean>
+        answers: Map<Int, Boolean>,
+        contestantId: Int?
     ): Int = db.withTransaction {
         val existingForTeam = sessionAnswerDao.getByDayAndSection(dayId, 5)
             .filter { it.teamId == teamId }
@@ -228,7 +295,7 @@ class SessionRepositoryImpl(
                     sectionId = 5,
                     questionId = qId,
                     teamId = teamId,
-                    contestantId = null,
+                    contestantId = contestantId,
                     isCorrect = isCorrect,
                     pointsAwarded = awarded
                 )
@@ -350,6 +417,122 @@ class SessionRepositoryImpl(
                     is ScoreResult.Failure -> error(result.message)
                     is ScoreResult.Success -> Unit
                 }
+            }
+        }
+    }
+
+    override suspend fun submitSection6CustomResult(
+        dayId: Int,
+        questionId: Int,
+        firstTeamId: Int,
+        firstPoints: Int,
+        firstAllCorrectBonus: Boolean,
+        secondTeamId: Int,
+        secondPoints: Int,
+        secondAllCorrectBonus: Boolean
+    ) {
+        require(firstTeamId != secondTeamId) { "يجب اختيار فريقين مختلفين" }
+
+        db.withTransaction {
+            val firstSafePts = firstPoints.coerceIn(0, 10)
+            val secondSafePts = secondPoints.coerceIn(0, 10)
+            val firstBonus = if (firstAllCorrectBonus) ScoringRules.S6_FIRST_CORRECT_BONUS else 0
+            val secondBonus = if (secondAllCorrectBonus) ScoringRules.S6_FIRST_CORRECT_BONUS else 0
+            val firstTotal = firstSafePts + firstBonus
+            val secondTotal = secondSafePts + secondBonus
+
+            orderSubmissionDao.insert(
+                OrderSubmissionEntity(
+                    dayId = dayId,
+                    sectionId = 6,
+                    teamId = firstTeamId,
+                    submittedOrder = listOf("الورقة الأولى"),
+                    isCorrect = firstTotal > 0,
+                    rank = 1,
+                    pointsAwarded = firstTotal
+                )
+            )
+            orderSubmissionDao.insert(
+                OrderSubmissionEntity(
+                    dayId = dayId,
+                    sectionId = 6,
+                    teamId = secondTeamId,
+                    submittedOrder = listOf("الورقة الثانية"),
+                    isCorrect = secondTotal > 0,
+                    rank = 2,
+                    pointsAwarded = secondTotal
+                )
+            )
+
+            val answerFirstId = sessionAnswerDao.insert(
+                SessionAnswerEntity(
+                    dayId = dayId,
+                    sectionId = 6,
+                    questionId = questionId,
+                    teamId = firstTeamId,
+                    contestantId = null,
+                    isCorrect = firstTotal > 0,
+                    pointsAwarded = firstTotal
+                )
+            )
+            val answerSecondId = sessionAnswerDao.insert(
+                SessionAnswerEntity(
+                    dayId = dayId,
+                    sectionId = 6,
+                    questionId = questionId,
+                    teamId = secondTeamId,
+                    contestantId = null,
+                    isCorrect = secondTotal > 0,
+                    pointsAwarded = secondTotal
+                )
+            )
+
+            if (firstTotal > 0) {
+                val reason = if (firstBonus > 0) {
+                    "ترتيب — الورقة الأولى ($firstSafePts + $firstBonus أسبقية)"
+                } else {
+                    "ترتيب — الورقة الأولى ($firstSafePts نقاط)"
+                }
+                when (
+                    val result = scoreEngine.apply(
+                        ScoreEvent.TeamBonus(
+                            dayId = dayId,
+                            sectionId = 6,
+                            teamId = firstTeamId,
+                            points = firstTotal,
+                            reason = reason,
+                            relatedAnswerId = answerFirstId
+                        )
+                    )
+                ) {
+                    is ScoreResult.Failure -> error(result.message)
+                    is ScoreResult.Success -> Unit
+                }
+            }
+            if (secondTotal > 0) {
+                val reason = if (secondBonus > 0) {
+                    "ترتيب — الورقة الثانية ($secondSafePts + $secondBonus)"
+                } else {
+                    "ترتيب — الورقة الثانية ($secondSafePts نقاط)"
+                }
+                when (
+                    val result = scoreEngine.apply(
+                        ScoreEvent.TeamBonus(
+                            dayId = dayId,
+                            sectionId = 6,
+                            teamId = secondTeamId,
+                            points = secondTotal,
+                            reason = reason,
+                            relatedAnswerId = answerSecondId
+                        )
+                    )
+                ) {
+                    is ScoreResult.Failure -> error(result.message)
+                    is ScoreResult.Success -> Unit
+                }
+            }
+            if (questionId > 0) {
+                questionDao.markUsed(questionId, true)
             }
         }
     }

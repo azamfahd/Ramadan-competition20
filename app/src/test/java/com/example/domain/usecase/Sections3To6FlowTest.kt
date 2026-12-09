@@ -14,7 +14,9 @@ import com.example.data.scoring.ScoreEngineImpl
 import com.example.domain.usecase.session.GetAnswersForDayUseCase
 import com.example.domain.usecase.session.SubmitSection3AnswerUseCase
 import com.example.domain.usecase.session.SubmitSection4AnswerUseCase
+import com.example.domain.usecase.session.SubmitSection4RoundUseCase
 import com.example.domain.usecase.session.SubmitSection5BatchUseCase
+import com.example.domain.usecase.session.SubmitSection6CustomResultUseCase
 import com.example.domain.usecase.session.SubmitSection6ResultUseCase
 import com.example.domain.usecase.session.UndoLastAnswerUseCase
 import kotlinx.coroutines.flow.first
@@ -35,8 +37,10 @@ class Sections3To6FlowTest {
     private lateinit var db: AppDatabase
     private lateinit var submitSection3: SubmitSection3AnswerUseCase
     private lateinit var submitSection4: SubmitSection4AnswerUseCase
+    private lateinit var submitSection4Round: SubmitSection4RoundUseCase
     private lateinit var submitSection5: SubmitSection5BatchUseCase
     private lateinit var submitSection6: SubmitSection6ResultUseCase
+    private lateinit var submitSection6Custom: SubmitSection6CustomResultUseCase
     private lateinit var undoLastAnswer: UndoLastAnswerUseCase
     private lateinit var getAnswersForDay: GetAnswersForDayUseCase
 
@@ -68,8 +72,10 @@ class Sections3To6FlowTest {
 
         submitSection3 = SubmitSection3AnswerUseCase(sessionRepository)
         submitSection4 = SubmitSection4AnswerUseCase(sessionRepository)
+        submitSection4Round = SubmitSection4RoundUseCase(sessionRepository)
         submitSection5 = SubmitSection5BatchUseCase(sessionRepository)
         submitSection6 = SubmitSection6ResultUseCase(sessionRepository)
+        submitSection6Custom = SubmitSection6CustomResultUseCase(sessionRepository)
         undoLastAnswer = UndoLastAnswerUseCase(sessionRepository)
         getAnswersForDay = GetAnswersForDayUseCase(sessionRepository)
 
@@ -198,5 +204,55 @@ class Sections3To6FlowTest {
         assertEquals(0, db.teamDao().getById(2)!!.totalPoints)
         assertTrue(db.orderSubmissionDao().getByDayAndSection(1, 6).isEmpty())
         assertTrue(getAnswersForDay(1).first().isEmpty())
+    }
+
+    @Test
+    fun `section 4 round exchange deducts 1 from wrong team and awards 1 to answering team with undo`() = runTest {
+        submitSection4Round(
+            dayId = 1,
+            questionId = 41,
+            teamId = 1,
+            isCorrect = false,
+            correctPoints = 1,
+            wrongPenalty = -1
+        ).getOrThrow()
+        assertEquals(-1, db.teamDao().getById(1)!!.totalPoints)
+
+        submitSection4Round(
+            dayId = 1,
+            questionId = 41,
+            teamId = 2,
+            isCorrect = true,
+            correctPoints = 1,
+            wrongPenalty = -1
+        ).getOrThrow()
+        assertEquals(1, db.teamDao().getById(2)!!.totalPoints)
+
+        undoLastAnswer(1).getOrThrow()
+        assertEquals(0, db.teamDao().getById(2)!!.totalPoints)
+        assertEquals(-1, db.teamDao().getById(1)!!.totalPoints)
+    }
+
+    @Test
+    fun `section 6 custom partial scoring supports 0-to-5 plus speed bonus and undo`() = runTest {
+        submitSection6Custom(
+            dayId = 1,
+            questionId = 61,
+            firstTeamId = 1,
+            firstPoints = 5,
+            firstAllCorrectBonus = true,
+            secondTeamId = 2,
+            secondPoints = 4,
+            secondAllCorrectBonus = false
+        ).getOrThrow()
+
+        assertEquals(6, db.teamDao().getById(1)!!.totalPoints)
+        assertEquals(4, db.teamDao().getById(2)!!.totalPoints)
+
+        val undoneSection = undoLastAnswer(1).getOrThrow()
+        assertEquals(6, undoneSection)
+        assertEquals(0, db.teamDao().getById(1)!!.totalPoints)
+        assertEquals(0, db.teamDao().getById(2)!!.totalPoints)
+        assertTrue(db.orderSubmissionDao().getByDayAndSection(1, 6).isEmpty())
     }
 }

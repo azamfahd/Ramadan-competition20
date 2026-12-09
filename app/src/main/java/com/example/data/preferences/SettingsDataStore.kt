@@ -72,7 +72,7 @@ class SettingsDataStore(private val context: Context) {
         return AppSettings(
             themeMode = mode,
             isDarkTheme = mode == ThemeMode.DARK,
-            contestantCount = prefs[Keys.CONTESTANT_COUNT] ?: 12,
+            contestantCount = prefs[Keys.CONTESTANT_COUNT] ?: 14,
             soundEnabled = prefs[Keys.SOUND_ENABLED] ?: true,
             defaultTimerSeconds = prefs[Keys.DEFAULT_TIMER] ?: 30,
             competitionName = prefs[Keys.COMPETITION_NAME] ?: "المسابقة الرمضانية",

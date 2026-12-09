@@ -1,6 +1,7 @@
 package com.example.presentation.screens.session.sections
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,7 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.Button
@@ -21,13 +23,16 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.Question
+import com.example.domain.model.SectionDefaults
 import com.example.presentation.screens.session.S5Team
 import com.example.presentation.screens.session.Section5State
 import com.example.presentation.theme.SuccessGreen
@@ -36,10 +41,13 @@ import com.example.presentation.theme.SuccessGreen
 fun Section5View(
     state: Section5State,
     isBusy: Boolean,
+    nextSectionLabel: String = "التالية",
+    onSelectContestant: (isTeamA: Boolean, contestantId: Int?) -> Unit,
     onSetAnswer: (Int, Boolean) -> Unit,
     onSubmitTeam: () -> Unit,
     onNext: () -> Unit
 ) {
+    val cfg = state.sectionConfig ?: SectionDefaults.byId(5)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -47,32 +55,55 @@ fun Section5View(
             .padding(16.dp)
     ) {
         Text(
-            text = "الفقرة 5 — صح/خطأ",
+            text = cfg.name,
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.primary
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "+1 لكل إجابة صحيحة (بدون خصم على الخطأ)",
+            text = "${state.statements.size} أسئلة سرعة لمتسابق واحد من كل فريق (+${cfg.correctPoints} للصح بدون خصم)",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         when (state.currentTeam) {
             S5Team.TEAM_A, S5Team.TEAM_B -> {
-                val team = if (state.currentTeam == S5Team.TEAM_A) state.teamA else state.teamB
-                val answers = if (state.currentTeam == S5Team.TEAM_A) {
-                    state.teamAAnswers
-                } else {
-                    state.teamBAnswers
-                }
+                val isTeamA = state.currentTeam == S5Team.TEAM_A
+                val team = if (isTeamA) state.teamA else state.teamB
+                val answers = if (isTeamA) state.teamAAnswers else state.teamBAnswers
+                val teamContestants = if (isTeamA) state.teamAContestants else state.teamBContestants
+                val selectedCid = if (isTeamA) state.selectedTeamAContestantId else state.selectedTeamBContestantId
 
                 Text(
                     text = "الفريق: ${team?.name ?: ""}",
-                    style = MaterialTheme.typography.titleMedium
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+
+                if (teamContestants.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "متسابق السرعة المختار:",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        teamContestants.forEach { c ->
+                            FilterChip(
+                                selected = selectedCid == c.id,
+                                onClick = { onSelectContestant(isTeamA, c.id) },
+                                label = { Text("${c.displayNumber}. ${c.name}") }
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
 
                 if (state.statements.isEmpty()) {
                     Card(
@@ -94,8 +125,9 @@ fun Section5View(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(state.statements, key = { it.id }) { statement ->
+                        itemsIndexed(state.statements, key = { _, item -> item.id }) { idx, statement ->
                             StatementRow(
+                                index = idx + 1,
                                 question = statement,
                                 current = answers[statement.id],
                                 isBusy = isBusy,
@@ -105,7 +137,7 @@ fun Section5View(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 val answeredCount = state.statements.count { it.id in answers }
                 Button(
                     onClick = onSubmitTeam,
@@ -121,6 +153,15 @@ fun Section5View(
                     Text(
                         "حفظ إجابات ${team?.name ?: ""} ($answeredCount/${state.statements.size})"
                     )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = onNext,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                ) {
+                    Text("تخطي / متابعة ← $nextSectionLabel")
                 }
             }
 
@@ -139,7 +180,7 @@ fun Section5View(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "✓ انتهت الفقرة 5",
+                        text = "✓ انتهت فقرة صح أم خطأ",
                         style = MaterialTheme.typography.titleLarge
                     )
                     Spacer(modifier = Modifier.height(20.dp))
@@ -150,7 +191,7 @@ fun Section5View(
                             .height(50.dp)
                             .testTag("s5_next_button")
                     ) {
-                        Text("الفقرة 6 ←")
+                        Text("التالي ← $nextSectionLabel")
                     }
                 }
             }
@@ -160,6 +201,7 @@ fun Section5View(
 
 @Composable
 private fun StatementRow(
+    index: Int,
     question: Question,
     current: Boolean?,
     isBusy: Boolean,
@@ -170,7 +212,7 @@ private fun StatementRow(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Text(question.text, style = MaterialTheme.typography.bodyLarge)
+            Text("$index. ${question.text}", style = MaterialTheme.typography.bodyLarge)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "الإجابة الصحيحة: ${question.answer}",

@@ -24,3 +24,4 @@ key.properties
 my-upload-key.jks
 ramadan_quiz.jks
 !debug.keystore.base64
+*-debug.log

@@ -9,10 +9,12 @@ import com.example.RamadanQuizApp
 
 @Composable
 inline fun <reified VM : ViewModel> appViewModel(
+    key: String? = null,
     crossinline creator: (AppContainer) -> VM
 ): VM {
     val app = LocalContext.current.applicationContext as RamadanQuizApp
     return viewModel(
+        key = key,
         factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
