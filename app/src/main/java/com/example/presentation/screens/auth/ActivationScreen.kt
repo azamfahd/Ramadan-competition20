@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
@@ -69,10 +68,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.model.AccessRole
-import com.example.domain.model.ActivationStatus
 import com.example.domain.model.SubscriptionPlan
 import com.example.domain.model.UserActivation
-import com.example.presentation.theme.GoldLuminous
 import kotlinx.coroutines.flow.Flow
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -81,6 +78,7 @@ fun ActivationScreen(
     state: AccessGateUiState,
     userEmail: String,
     deviceSignatureKey: String = "",
+    submissionError: String? = null,
     isSubmitting: Boolean,
     events: Flow<ActivationFormEvent>,
     onSubmitRequest: (
@@ -89,12 +87,6 @@ fun ActivationScreen(
         note: String,
         role: AccessRole,
         plan: SubscriptionPlan
-    ) -> Unit,
-    onActivateTrial: (
-        displayName: String,
-        organizationName: String,
-        note: String,
-        role: AccessRole
     ) -> Unit,
     activeLocalTrialDays: Int? = null,
     onResumeLocalTrial: () -> Unit = {},
@@ -151,12 +143,6 @@ fun ActivationScreen(
         state is AccessGateUiState.WaitingApproval ||
         state is AccessGateUiState.Rejected ||
         (state is AccessGateUiState.SuspendedOrExpired && state.isExpired)
-    val canClaimTrial = !isSuspendedOnly && (
-        existingActivation == null || (
-            !existingActivation.usedTrial &&
-                existingActivation.status in listOf(ActivationStatus.PENDING, ActivationStatus.REJECTED)
-            )
-        )
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -225,7 +211,33 @@ fun ActivationScreen(
                     }
                 }
 
+                if (!submissionError.isNullOrBlank()) {
+                    item {
+                        StatusBannerCard(
+                            icon = Icons.Filled.Block,
+                            title = "فشل إرسال الطلب إلى قاعدة البيانات",
+                            subtitle = submissionError,
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            actionLabel = "إعادة المحاولة",
+                            onAction = onRetry
+                        )
+                    }
+                }
+
                 when (state) {
+                    is AccessGateUiState.NeedsRequest -> {
+                        item {
+                            StatusBannerCard(
+                                icon = Icons.Filled.Block,
+                                title = "تم رفض المتابعة عبر جوجل — الحساب غير مفعّل",
+                                subtitle = "لا يمكن الدخول أو المتابعة عبر حساب جوجل قبل إرسال طلب التفعيل وموافقة مالك البرنامج عليه (باستثناء حسابات المالك). أكمل البيانات وأرسل طلبك بالأسفل.",
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+
                     is AccessGateUiState.Error -> {
                         item {
                             StatusBannerCard(
@@ -315,78 +327,6 @@ fun ActivationScreen(
                 }
 
                 if (showForm && !isSuspendedOnly) {
-                    if (canClaimTrial) {
-                        item {
-                            Card(
-                                shape = MaterialTheme.shapes.large,
-                                colors = CardDefaults.cardColors(
-                                    containerColor = GoldLuminous.copy(alpha = 0.16f)
-                                ),
-                                border = BorderStroke(1.5.dp, GoldLuminous),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.AutoAwesome,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            text = "تجربة مجانية فورية لمدة 3 أيام",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                    Text(
-                                        text = "يمكنك فتح التطبيق الآن بصلاحية (${selectedRole.titleAr}) لمدة 3 أيام مجاناً دون انتظار موافقة المالك (تُستخدم مرة واحدة لكل حساب).",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Button(
-                                        onClick = {
-                                            onActivateTrial(
-                                                displayName,
-                                                organizationName,
-                                                note,
-                                                selectedRole
-                                            )
-                                        },
-                                        enabled = !isSubmitting,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("activation_trial_button")
-                                    ) {
-                                        Icon(Icons.Filled.AutoAwesome, contentDescription = null)
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("تفعيل التجربة المجانية 3 أيام الآن")
-                                    }
-                                }
-                            }
-                        }
-                    } else if (existingActivation?.usedTrial == true) {
-                        item {
-                            Surface(
-                                shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "تم استهلاك التجربة المجانية (3 أيام) لهذا الحساب مسبقاً. يمكنك إرسال طلب تفعيل أو تجديد للمالك باختيار الباقة المناسبة أدناه.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(12.dp)
-                                )
-                            }
-                        }
-                    }
 
                     item {
                         Card(

@@ -326,6 +326,7 @@ private fun AccessGateContent(
 
     val gateState by viewModel.uiState.collectAsStateWithLifecycle()
     val isSubmitting by viewModel.isSubmitting.collectAsStateWithLifecycle()
+    val submissionError by viewModel.submissionError.collectAsStateWithLifecycle()
 
     when (val state = gateState) {
         is AccessGateUiState.Loading -> {
@@ -346,6 +347,7 @@ private fun AccessGateContent(
                 state = state,
                 userEmail = user.email.orEmpty(),
                 deviceSignatureKey = viewModel.currentDeviceInfo.deviceSignatureKey,
+                submissionError = submissionError,
                 isSubmitting = isSubmitting,
                 events = viewModel.events,
                 onSubmitRequest = { name, org, note, role, plan ->
@@ -355,14 +357,6 @@ private fun AccessGateContent(
                         note = note,
                         requestedRole = role,
                         requestedPlan = plan
-                    )
-                },
-                onActivateTrial = { name, org, note, role ->
-                    viewModel.activateThreeDayTrial(
-                        displayName = name,
-                        organizationName = org,
-                        note = note,
-                        requestedRole = role
                     )
                 },
                 activeLocalTrialDays = activeLocalTrialDays,

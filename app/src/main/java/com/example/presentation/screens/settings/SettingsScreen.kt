@@ -841,7 +841,7 @@ private fun SettingsAccountAccessCard(
                 }
             } else if (!isSignedIntoGoogle) {
                 Text(
-                    text = "سجّل الدخول بحساب جوجل لحفظ اشتراكك، أو للدخول بحساب مالك البرنامج لإظهار لوحة إدارة قاعدة البيانات وطلبات التفعيل والتحكم بالمستخدمين.",
+                    text = "سجّل الدخول بحساب جوجل بعد إرسال طلب التفعيل وموافقة المالك عليه، أو سجّل بحساب مالك البرنامج لإظهار لوحة إدارة قاعدة البيانات وطلبات التفعيل والتحكم بالمستخدمين.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

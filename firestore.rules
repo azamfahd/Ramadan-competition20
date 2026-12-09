@@ -123,7 +123,7 @@ service cloud.firestore {
         (
           request.auth.uid == userId &&
           incoming().userId == request.auth.uid &&
-          (!('email' in request.auth.token) || request.auth.token.email == null || incoming().email == request.auth.token.email) &&
+          (!('email' in request.auth.token) || request.auth.token.email == null || incoming().email.lower() == request.auth.token.email.lower()) &&
           incoming().keys().hasAll([
             'userId', 'displayName', 'email', 'organizationName', 'note',
             'requestedRole', 'approvedRole', 'requestedPlan', 'requestedDays',
@@ -149,7 +149,7 @@ service cloud.firestore {
         (
           request.auth.uid == userId &&
           incoming().userId == request.auth.uid &&
-          (!('email' in request.auth.token) || request.auth.token.email == null || incoming().email == request.auth.token.email) &&
+          (!('email' in request.auth.token) || request.auth.token.email == null || incoming().email.lower() == request.auth.token.email.lower()) &&
           incoming().keys().hasAll([
             'userId', 'displayName', 'email', 'organizationName', 'note',
             'requestedRole', 'approvedRole', 'requestedPlan', 'requestedDays',

@@ -77,6 +77,9 @@ class AccessGateViewModel(
     private val _isSubmitting = MutableStateFlow(false)
     val isSubmitting: StateFlow<Boolean> = _isSubmitting
 
+    private val _submissionError = MutableStateFlow<String?>(null)
+    val submissionError: StateFlow<String?> = _submissionError
+
     val currentDeviceInfo = activationRepository.currentDeviceSignatureInfo()
 
     private val isDirectOwner = ActivationRepository.isOwnerUser(user)
@@ -163,6 +166,7 @@ class AccessGateViewModel(
                         )
                         result.fold(
                             onSuccess = {
+                                _submissionError.value = null
                                 _events.send(
                                     ActivationFormEvent.Info(
                                         "تم إرسال طلب التفعيل بنجاح، وسيتم فتح البرنامج تلقائياً عند موافقة المالك."
@@ -170,9 +174,11 @@ class AccessGateViewModel(
                                 )
                             },
                             onFailure = { err ->
+                                val detail = activationRepository.describeFirestoreFailure(err)
+                                _submissionError.value = "تعذر إرسال الطلب إلى قاعدة البيانات: $detail"
                                 _events.send(
                                     ActivationFormEvent.Error(
-                                        "تعذر إرسال الطلب: ${err.localizedMessage ?: "تحقق من الاتصال بالإنترنت"}"
+                                        "تعذر إرسال الطلب: $detail"
                                     )
                                 )
                             }
@@ -247,16 +253,7 @@ class AccessGateViewModel(
                         state
                     }
                 }.catch { error ->
-                    val firestoreEx = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    val msg = when (firestoreEx?.code) {
-                        FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-                            "تعذر التحقق من صلاحية الحساب بسبب قيود الأمان."
-                        FirebaseFirestoreException.Code.UNAVAILABLE ->
-                            "لا يوجد اتصال بقاعدة البيانات حالياً. تحقق من الإنترنت وأعد المحاولة."
-                        else -> "تعذر تحميل حالة التفعيل: ${error.localizedMessage ?: "خطأ غير متوقع"}"
-                    }
+                    val msg = activationRepository.describeFirestoreFailure(error)
                     emit(AccessGateUiState.Error(msg))
                 }
             }
@@ -268,6 +265,7 @@ class AccessGateViewModel(
         )
 
     fun retry() {
+        _submissionError.value = null
         retryTrigger.value++
     }
 
@@ -281,6 +279,7 @@ class AccessGateViewModel(
         if (_isSubmitting.value) return
         viewModelScope.launch {
             _isSubmitting.value = true
+            _submissionError.value = null
             val result = activationRepository.submitOrUpdateRequest(
                 user = user,
                 displayName = displayName,
@@ -292,14 +291,17 @@ class AccessGateViewModel(
             _isSubmitting.value = false
             result.fold(
                 onSuccess = {
+                    _submissionError.value = null
                     _events.send(
                         ActivationFormEvent.Info("تم إرسال طلب التفعيل بنجاح، وسيتم فتح البرنامج تلقائياً عند موافقة المالك.")
                     )
                 },
                 onFailure = { error ->
+                    val detail = activationRepository.describeFirestoreFailure(error)
+                    _submissionError.value = "فشل إرسال الطلب إلى قاعدة البيانات: $detail"
                     _events.send(
                         ActivationFormEvent.Error(
-                            "تعذر إرسال الطلب: ${error.localizedMessage ?: "تحقق من الاتصال بالإنترنت"}"
+                            "تعذر إرسال الطلب: $detail"
                         )
                     )
                 }
@@ -342,13 +344,35 @@ class AccessGateViewModel(
             nowMillis: Long = System.currentTimeMillis(),
             currentDeviceKey: String = "",
             currentDeviceModel: String = ""
+        ): AccessGateUiState = resolveAccessStateForAccount(
+            uid = user.uid,
+            email = user.email.orEmpty(),
+            isEmailVerified = user.isEmailVerified,
+            displayName = user.displayName.orEmpty(),
+            activation = activation,
+            isDelegatedAdmin = isDelegatedAdmin,
+            nowMillis = nowMillis,
+            currentDeviceKey = currentDeviceKey,
+            currentDeviceModel = currentDeviceModel
+        )
+
+        fun resolveAccessStateForAccount(
+            uid: String,
+            email: String,
+            isEmailVerified: Boolean,
+            displayName: String = "",
+            activation: UserActivation?,
+            isDelegatedAdmin: Boolean = false,
+            nowMillis: Long = System.currentTimeMillis(),
+            currentDeviceKey: String = "",
+            currentDeviceModel: String = ""
         ): AccessGateUiState {
-            if (ActivationRepository.isOwnerUser(user) || isDelegatedAdmin) {
+            if (ActivationRepository.isOwnerEmail(email, isEmailVerified) || isDelegatedAdmin) {
                 return AccessGateUiState.Unlocked(
                     UserAccessSession(
-                        uid = user.uid,
-                        email = user.email.orEmpty(),
-                        displayName = user.displayName?.takeIf { it.isNotBlank() } ?: "مالك البرنامج",
+                        uid = uid,
+                        email = email,
+                        displayName = displayName.takeIf { it.isNotBlank() } ?: "مالك البرنامج",
                         role = AccessRole.OWNER,
                         expiresAtMillis = null,
                         isLifetime = true,
@@ -359,9 +383,9 @@ class AccessGateViewModel(
 
             if (activation == null) {
                 return AccessGateUiState.NeedsRequest(
-                    email = user.email.orEmpty(),
-                    defaultName = user.displayName?.takeIf { it.isNotBlank() }
-                        ?: user.email?.substringBefore('@').orEmpty()
+                    email = email,
+                    defaultName = displayName.takeIf { it.isNotBlank() }
+                        ?: email.substringBefore('@')
                 )
             }
 
@@ -387,9 +411,9 @@ class AccessGateViewModel(
                     } else {
                         AccessGateUiState.Unlocked(
                             UserAccessSession(
-                                uid = user.uid,
-                                email = activation.email.ifBlank { user.email.orEmpty() },
-                                displayName = activation.displayName.ifBlank { user.displayName.orEmpty() },
+                                uid = uid,
+                                email = activation.email.ifBlank { email },
+                                displayName = activation.displayName.ifBlank { displayName },
                                 role = activation.approvedRole,
                                 expiresAtMillis = activation.expiresAtMillis,
                                 isLifetime = activation.isLifetimeApproval,

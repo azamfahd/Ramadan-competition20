@@ -124,6 +124,9 @@ object GoogleAuthHelper {
             throw ce
         } catch (e: GetCredentialCancellationException) {
             Log.w(TAG, "User cancelled Google Sign-In", e)
+            onError(
+                "لم يكتمل تسجيل الدخول عبر جوجل. إذا أُغلقت نافذة جوجل تلقائياً، فتأكد من تسجيل بصمة SHA-1 لتوقيع التطبيق في Firebase."
+            )
         } catch (e: NoCredentialException) {
             Log.w(TAG, "No Google accounts available", e)
             onError("لم يتم العثور على حساب جوجل مفعّل على الجهاز. أضف حساب جوجل ثم أعد المحاولة.")

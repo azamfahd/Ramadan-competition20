@@ -3,16 +3,17 @@ package com.example.presentation.screens.owner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.repository.ActivationRepository
+import com.example.data.repository.DatabaseConnectionReport
 import com.example.domain.model.AccessRole
 import com.example.domain.model.ActivationStatus
 import com.example.domain.model.SubscriptionPlan
 import com.example.domain.model.UserActivation
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
@@ -56,6 +57,12 @@ class OwnerAdminViewModel(
 
     private val _events = MutableSharedFlow<OwnerAdminEvent>()
     val events = _events.asSharedFlow()
+
+    private val _connectionReport = MutableStateFlow<DatabaseConnectionReport?>(null)
+    val connectionReport: StateFlow<DatabaseConnectionReport?> = _connectionReport.asStateFlow()
+
+    private val _isCheckingConnection = MutableStateFlow(false)
+    val isCheckingConnection: StateFlow<Boolean> = _isCheckingConnection.asStateFlow()
 
     val uiState: StateFlow<OwnerAdminUiState> = retryTrigger
         .flatMapLatest {
@@ -107,16 +114,7 @@ class OwnerAdminViewModel(
                     isActionInProgress = busy
                 )
             }.catch { error ->
-                val firestoreEx = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                val msg = when (firestoreEx?.code) {
-                    FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-                        "صلاحية المالك مطلوبة لعرض وإدارة طلبات التفعيل."
-                    FirebaseFirestoreException.Code.UNAVAILABLE ->
-                        "تعذر الاتصال بقاعدة البيانات. تحقق من الإنترنت وأعد المحاولة."
-                    else -> "تعذر تحميل قائمة الطلبات: ${error.localizedMessage ?: "خطأ غير متوقع"}"
-                }
+                val msg = activationRepository.describeFirestoreFailure(error)
                 emit(
                     OwnerAdminUiState(
                         isLoading = false,
@@ -143,6 +141,20 @@ class OwnerAdminViewModel(
 
     fun retry() {
         retryTrigger.value++
+    }
+
+    fun checkDatabaseConnection() {
+        if (_isCheckingConnection.value) return
+        viewModelScope.launch {
+            _isCheckingConnection.value = true
+            val report = activationRepository.testServerConnection()
+            _connectionReport.value = report
+            _isCheckingConnection.value = false
+        }
+    }
+
+    fun dismissConnectionReport() {
+        _connectionReport.value = null
     }
 
     fun approveRequest(
@@ -262,7 +274,7 @@ class OwnerAdminViewModel(
                 onFailure = { err ->
                     _events.emit(
                         OwnerAdminEvent.Error(
-                            "فشل تنفيذ العملية: ${err.localizedMessage ?: "تحقق من الصلاحيات والاتصال"}"
+                            "فشل تنفيذ العملية: ${activationRepository.describeFirestoreFailure(err)}"
                         )
                     )
                 }

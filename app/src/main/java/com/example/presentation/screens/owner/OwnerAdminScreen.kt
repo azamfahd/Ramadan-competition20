@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.PhonelinkLock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -96,6 +97,8 @@ fun OwnerAdminScreen(
     }
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val connectionReport by viewModel.connectionReport.collectAsStateWithLifecycle()
+    val isCheckingConnection by viewModel.isCheckingConnection.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var approveTarget by remember { mutableStateOf<UserActivation?>(null) }
@@ -121,6 +124,13 @@ fun OwnerAdminScreen(
                 title = stringResource(id = R.string.owner_dashboard_title),
                 onBack = onBackClick,
                 actions = {
+                    IconButton(
+                        onClick = viewModel::checkDatabaseConnection,
+                        enabled = !isCheckingConnection,
+                        modifier = Modifier.testTag("owner_check_db_button")
+                    ) {
+                        Icon(Icons.Filled.Storage, contentDescription = "فحص اتصال قاعدة البيانات")
+                    }
                     IconButton(onClick = viewModel::retry) {
                         Icon(Icons.Filled.Refresh, contentDescription = "تحديث")
                     }
@@ -135,7 +145,7 @@ fun OwnerAdminScreen(
                 .padding(innerPadding),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (state.isActionInProgress) {
+            if (state.isActionInProgress || isCheckingConnection) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
@@ -321,6 +331,52 @@ fun OwnerAdminScreen(
                 viewModel.deleteUserRecord(target)
             },
             onDismiss = { deleteTarget = null }
+        )
+    }
+
+    connectionReport?.let { report ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissConnectionReport,
+            title = {
+                Text(
+                    text = if (report.serverConnected) {
+                        "الاتصال بقاعدة البيانات نشط"
+                    } else {
+                        "تعذر الاتصال بقاعدة البيانات"
+                    },
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("مشروع Firebase: ${report.projectId.ifBlank { "غير معروف" }}")
+                    Text(
+                        text = "معرف القاعدة: ${report.databaseId.ifBlank { "(default)" }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Text("الحساب الحالي: ${report.signedInEmail.ifBlank { "غير مسجل" }}")
+                    Text("توثيق البريد: ${if (report.emailVerified) "موثق" else "غير موثق"} • صلاحية المالك: ${if (report.isOwnerAccount) "نعم" else "لا"}")
+                    if (report.serverConnected) {
+                        Text(
+                            text = "عدد طلبات التفعيل في الخادم الآن: ${report.recordsCount ?: 0}",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    } else if (!report.errorDetails.isNullOrBlank()) {
+                        Text(
+                            text = report.errorDetails,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = viewModel::dismissConnectionReport) {
+                    Text("حسناً")
+                }
+            }
         )
     }
 }

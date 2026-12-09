@@ -126,6 +126,16 @@ test("User can create own PENDING activation request and read own doc, but canno
   await assertFails(bobDb.collection("activations").doc(ALICE_UID).get());
   await assertFails(aliceDb.collection("activations").get());
   await assertFails(bobDb.collection("activations").get());
+
+  // Mixed-case Google token email vs lowercased Kotlin payload email is permitted
+  await assertSucceeds(
+    testEnv.authenticatedContext("mixed_case_uid", {
+      email: "MixedCaseUser@Gmail.com",
+      email_verified: true,
+    }).firestore().collection("activations").doc("mixed_case_uid").set(
+      validPendingPayload("mixed_case_uid", "mixedcaseuser@gmail.com")
+    )
+  );
 });
 
 test("Privilege escalation & shadow fields are rejected on create and update", async () => {

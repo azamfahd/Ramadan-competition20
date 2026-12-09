@@ -9,12 +9,15 @@ import com.example.domain.model.AccessRole
 import com.example.domain.model.ActivationStatus
 import com.example.domain.model.SubscriptionPlan
 import com.example.domain.model.UserActivation
+import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -22,6 +25,17 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.util.Date
+
+data class DatabaseConnectionReport(
+    val projectId: String,
+    val databaseId: String,
+    val signedInEmail: String,
+    val emailVerified: Boolean,
+    val isOwnerAccount: Boolean,
+    val serverConnected: Boolean,
+    val recordsCount: Int?,
+    val errorDetails: String? = null
+)
 
 class ActivationRepository(
     private val db: FirebaseFirestore,
@@ -76,7 +90,6 @@ class ActivationRepository(
 
     fun observeAllActivations(): Flow<List<UserActivation>> =
         activationsCollection
-            .orderBy("updatedAt", Query.Direction.DESCENDING)
             .snapshots()
             .map { querySnapshot ->
                 querySnapshot.documents.mapNotNull { doc ->
@@ -84,6 +97,8 @@ class ActivationRepository(
                         UserActivationDto::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )?.toDomain()
+                }.sortedByDescending { item ->
+                    item.updatedAtMillis ?: item.createdAtMillis ?: 0L
                 }
             }
             .catch { error ->
@@ -236,10 +251,71 @@ class ActivationRepository(
     }
 
     private fun sanitizeEmail(user: FirebaseUser, uid: String): String =
-        user.email?.trim()
+        user.email?.trim()?.lowercase()
             ?.takeIf { it.length >= 3 }
             ?.take(150)
             ?: "${uid}@ramadanquiz.local".take(150)
+
+    suspend fun testServerConnection(): DatabaseConnectionReport {
+        val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+        val projectId = runCatching { db.app.options.projectId }.getOrNull().orEmpty()
+        val databaseId = runCatching {
+            db.app.applicationContext.getString(R.string.firestore_database_id)
+        }.getOrNull().orEmpty()
+        val email = currentUser?.email.orEmpty()
+        val emailVerified = currentUser?.isEmailVerified == true
+        val owner = isOwnerUser(currentUser)
+
+        return try {
+            val snapshot = activationsCollection.get(Source.SERVER).await()
+            DatabaseConnectionReport(
+                projectId = projectId,
+                databaseId = databaseId,
+                signedInEmail = email,
+                emailVerified = emailVerified,
+                isOwnerAccount = owner,
+                serverConnected = true,
+                recordsCount = snapshot.size(),
+                errorDetails = null
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, COLLECTION_ACTIVATIONS)
+            DatabaseConnectionReport(
+                projectId = projectId,
+                databaseId = databaseId,
+                signedInEmail = email,
+                emailVerified = emailVerified,
+                isOwnerAccount = owner,
+                serverConnected = false,
+                recordsCount = null,
+                errorDetails = describeFirestoreFailure(e)
+            )
+        }
+    }
+
+    fun describeFirestoreFailure(error: Throwable): String {
+        val firestoreEx = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        val projectId = runCatching { db.app.options.projectId }.getOrNull().orEmpty()
+        val databaseId = runCatching {
+            db.app.applicationContext.getString(R.string.firestore_database_id)
+        }.getOrNull().orEmpty()
+
+        return when (firestoreEx?.code) {
+            FirebaseFirestoreException.Code.NOT_FOUND ->
+                "قاعدة البيانات ($databaseId) غير موجودة في المشروع ($projectId). تأكد من استخدام ملف google-services.json الصحيح الخاص بالمشروع."
+            FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                "تم رفض العملية من قواعد أمان Firestore (PERMISSION_DENIED). تأكد من نشر firestore.rules على قاعدة البيانات ($databaseId)."
+            FirebaseFirestoreException.Code.UNAVAILABLE ->
+                "تعذر الوصول إلى خادم قاعدة البيانات حالياً. تحقق من اتصال الإنترنت وأعد المحاولة."
+            FirebaseFirestoreException.Code.UNAUTHENTICATED ->
+                "جلسة المصادقة غير صالحة. سجّل الخروج ثم أعد تسجيل الدخول بحساب جوجل."
+            else -> error.localizedMessage ?: "خطأ غير متوقع في الاتصال بقاعدة البيانات"
+        }
+    }
 
     private fun sanitizeDisplayName(displayName: String, sanitizedEmail: String): String =
         displayName.trim()

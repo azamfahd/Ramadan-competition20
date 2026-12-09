@@ -260,4 +260,60 @@ class CloudAccessModelsTest {
         assertFalse(unboundActivation.isDeviceBound)
         assertTrue(unboundActivation.isAllowedOnDevice("RQ-9999-8888-7777"))
     }
+
+    @Test
+    fun `google sign-in blocks non-owners without approved request and unlocks owners directly`() {
+        val now = 1_700_000_000_000L
+
+        val unrequestedState = com.example.presentation.screens.auth.AccessGateViewModel.resolveAccessStateForAccount(
+            uid = "user-no-request",
+            email = "normaluser@gmail.com",
+            isEmailVerified = true,
+            displayName = "مستخدم عادي",
+            activation = null,
+            nowMillis = now
+        )
+        assertTrue(unrequestedState is com.example.presentation.screens.auth.AccessGateUiState.NeedsRequest)
+
+        val pendingActivation = UserActivation(
+            userId = "user-pending",
+            displayName = "سالم",
+            email = "normaluser@gmail.com",
+            organizationName = "",
+            note = "",
+            requestedRole = AccessRole.MANAGER,
+            approvedRole = AccessRole.NONE,
+            requestedPlan = SubscriptionPlan.ONE_MONTH,
+            requestedDays = 30,
+            approvedDays = 0,
+            status = ActivationStatus.PENDING,
+            rejectionReason = "",
+            createdAtMillis = now,
+            updatedAtMillis = now,
+            activatedAtMillis = null,
+            expiresAtMillis = null
+        )
+        val pendingState = com.example.presentation.screens.auth.AccessGateViewModel.resolveAccessStateForAccount(
+            uid = "user-pending",
+            email = "normaluser@gmail.com",
+            isEmailVerified = true,
+            activation = pendingActivation,
+            nowMillis = now
+        )
+        assertTrue(pendingState is com.example.presentation.screens.auth.AccessGateUiState.WaitingApproval)
+
+        val ownerState = com.example.presentation.screens.auth.AccessGateViewModel.resolveAccessStateForAccount(
+            uid = "owner-2",
+            email = "azamfahd25@gmail.com",
+            isEmailVerified = true,
+            displayName = "المالك",
+            activation = null,
+            nowMillis = now
+        )
+        assertTrue(ownerState is com.example.presentation.screens.auth.AccessGateUiState.Unlocked)
+        assertEquals(
+            AccessRole.OWNER,
+            (ownerState as com.example.presentation.screens.auth.AccessGateUiState.Unlocked).session.role
+        )
+    }
 }
