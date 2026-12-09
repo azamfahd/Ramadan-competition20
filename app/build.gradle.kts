@@ -21,6 +21,20 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     vectorDrawables { useSupportLibrary = true }
+
+    val googleServicesText = providers
+      .fileContents(layout.projectDirectory.file("google-services.json"))
+      .asText
+      .orNull
+    val hasWebClientInGoogleServices = googleServicesText != null &&
+      Regex(""""client_type"\s*:\s*3\b""").containsMatchIn(googleServicesText)
+    if (!hasWebClientInGoogleServices) {
+      resValue(
+        "string",
+        "default_web_client_id",
+        "694921646043-um7l0ac6b21uik10eep6v79c0diqq65p.apps.googleusercontent.com"
+      )
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,

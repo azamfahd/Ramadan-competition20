@@ -105,8 +105,25 @@ jobs:
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
 
+      - name: Prepare Google Services Config
+        env:
+          GOOGLE_SERVICES_JSON_SECRET: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON_SECRET" ]; then
+            if echo "$GOOGLE_SERVICES_JSON_SECRET" | tr -d '\n\r ' | grep -q '^{'; then
+              printf '%s' "$GOOGLE_SERVICES_JSON_SECRET" > app/google-services.json
+            else
+              echo "$GOOGLE_SERVICES_JSON_SECRET" | tr -d '\n\r ' | base64 --decode > app/google-services.json
+            fi
+          fi
+          if [ ! -f app/google-services.json ]; then
+            echo "::warning::app/google-services.json is missing in the repository. Add app/google-services.json or configure the GOOGLE_SERVICES_JSON secret so Firebase Auth and Firestore work in the built APK."
+          elif ! grep -q '"client_type"[[:space:]]*:[[:space:]]*3' app/google-services.json; then
+            echo "::warning::app/google-services.json has no Web OAuth client (client_type: 3). Falling back to resValue default_web_client_id."
+          fi
+
       - name: Run Unit & Robolectric Tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: ./gradlew :app:processDebugGoogleServices :app:testDebugUnitTest --no-daemon
 
       - name: Build Signed Release APK & AAB
         if: steps.signing.outputs.has_release_secrets == 'true'
