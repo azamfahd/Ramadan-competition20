@@ -24,8 +24,11 @@ import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.PhonelinkLock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -34,6 +37,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -58,8 +62,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -182,7 +189,7 @@ fun OwnerAdminScreen(
                     OutlinedTextField(
                         value = state.searchQuery,
                         onValueChange = viewModel::setSearchQuery,
-                        label = { Text("ابحث بالاسم أو البريد الإلكتروني أو الجهة") },
+                        label = { Text("ابحث بالاسم أو البريد أو الجهة أو مفتاح الجهاز") },
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                         singleLine = true,
                         modifier = Modifier
@@ -228,6 +235,13 @@ fun OwnerAdminScreen(
                             onRejectClick = { rejectTarget = item },
                             onExtendClick = { extendTarget = item },
                             onEditRoleClick = { roleEditTarget = item },
+                            onToggleDeviceBindClick = {
+                                if (item.isDeviceBound) {
+                                    viewModel.resetDeviceBinding(item)
+                                } else {
+                                    viewModel.bindToRequestDevice(item)
+                                }
+                            },
                             onSuspendClick = { suspendTarget = item },
                             onDeleteClick = { deleteTarget = item }
                         )
@@ -241,9 +255,9 @@ fun OwnerAdminScreen(
         ApproveActivationDialog(
             item = target,
             onDismiss = { approveTarget = null },
-            onConfirm = { role, days, isLifetime ->
+            onConfirm = { role, days, isLifetime, lockToDevice ->
                 approveTarget = null
-                viewModel.approveWithCustomDays(target, role, days, isLifetime)
+                viewModel.approveWithCustomDays(target, role, days, isLifetime, lockToDevice)
             }
         )
     }
@@ -371,9 +385,11 @@ private fun ActivationManagementCard(
     onRejectClick: () -> Unit,
     onExtendClick: () -> Unit,
     onEditRoleClick: () -> Unit,
+    onToggleDeviceBindClick: () -> Unit,
     onSuspendClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
+    val clipboardManager = LocalClipboardManager.current
     val now = System.currentTimeMillis()
     val isExpired = item.isExpiredAt(now)
     val remainingDays = item.remainingDaysAt(now)
@@ -467,6 +483,74 @@ private fun ActivationManagementCard(
                 )
             }
 
+            if (item.deviceSignatureKey.isNotBlank() || item.boundDeviceKey.isNotBlank() || item.deviceModel.isNotBlank()) {
+                val activeDeviceKey = item.boundDeviceKey.ifBlank { item.deviceSignatureKey }
+                val lockLabel = when {
+                    item.hasPendingDeviceChange -> "تغيير جهاز — مقيد بمفتاح آخر"
+                    item.isDeviceBound -> "مقيد بمفتاح الجهاز"
+                    else -> "غير مقيد بجهاز بعد"
+                }
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = if (item.isDeviceBound) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PhonelinkLock,
+                            contentDescription = null,
+                            tint = if (item.isDeviceBound) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = buildString {
+                                    append(lockLabel)
+                                    if (item.deviceModel.isNotBlank()) append(" • ${item.deviceModel}")
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (activeDeviceKey.isNotBlank()) {
+                                Text(
+                                    text = activeDeviceKey,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (activeDeviceKey.isNotBlank()) {
+                            IconButton(
+                                onClick = {
+                                    clipboardManager.setText(AnnotatedString(activeDeviceKey))
+                                },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ContentCopy,
+                                    contentDescription = "نسخ مفتاح الجهاز",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (item.rejectionReason.isNotBlank()) {
                 Text(
                     text = "السبب: ${item.rejectionReason}",
@@ -526,6 +610,23 @@ private fun ActivationManagementCard(
                         Text("تغيير الصلاحية")
                     }
 
+                    if (item.isDeviceBound || item.deviceSignatureKey.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = onToggleDeviceBindClick,
+                            modifier = Modifier
+                                .height(42.dp)
+                                .testTag("owner_device_bind_${item.userId}")
+                        ) {
+                            Icon(
+                                imageVector = if (item.isDeviceBound) Icons.Filled.LinkOff else Icons.Filled.PhonelinkLock,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (item.isDeviceBound) "فك ربط الجهاز" else "ربط بهذا الجهاز")
+                        }
+                    }
+
                     OutlinedButton(
                         onClick = onSuspendClick,
                         colors = ButtonDefaults.outlinedButtonColors(
@@ -560,7 +661,7 @@ private fun ActivationManagementCard(
 private fun ApproveActivationDialog(
     item: UserActivation,
     onDismiss: () -> Unit,
-    onConfirm: (AccessRole, Int, Boolean) -> Unit
+    onConfirm: (AccessRole, Int, Boolean, Boolean) -> Unit
 ) {
     var selectedRole by remember(item.userId) {
         mutableStateOf(
@@ -574,6 +675,9 @@ private fun ApproveActivationDialog(
     }
     var customDaysText by remember(item.userId) {
         mutableStateOf("")
+    }
+    var lockToDevice by remember(item.userId) {
+        mutableStateOf(true)
     }
 
     val parsedCustomDays = customDaysText.trim().toIntOrNull()?.takeIf { it in 1..36500 }
@@ -623,6 +727,32 @@ private fun ApproveActivationDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Checkbox(
+                        checked = lockToDevice,
+                        onCheckedChange = { lockToDevice = it }
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "ربط الاشتراك بمفتاح توقيع الجهاز",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (item.deviceSignatureKey.isNotBlank()) {
+                            Text(
+                                text = item.deviceSignatureKey,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -630,7 +760,7 @@ private fun ApproveActivationDialog(
                 onClick = {
                     val days = parsedCustomDays ?: selectedPlan.days
                     val lifetime = parsedCustomDays == null && selectedPlan.isLifetimePlan
-                    onConfirm(selectedRole, days, lifetime)
+                    onConfirm(selectedRole, days, lifetime, lockToDevice)
                 }
             ) {
                 Text("اعتماد وتفعيل")

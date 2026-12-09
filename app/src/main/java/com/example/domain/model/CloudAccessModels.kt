@@ -135,6 +135,9 @@ data class UserActivation(
     val status: ActivationStatus,
     val rejectionReason: String,
     val usedTrial: Boolean = false,
+    val deviceSignatureKey: String = "",
+    val boundDeviceKey: String = "",
+    val deviceModel: String = "",
     val createdAtMillis: Long?,
     val updatedAtMillis: Long?,
     val activatedAtMillis: Long?,
@@ -145,6 +148,22 @@ data class UserActivation(
 
     val isLifetimeApproval: Boolean
         get() = status == ActivationStatus.APPROVED && expiresAtMillis == null && approvedDays >= 36500
+
+    val isDeviceBound: Boolean
+        get() = boundDeviceKey.isNotBlank()
+
+    val hasPendingDeviceChange: Boolean
+        get() = boundDeviceKey.isNotBlank() &&
+            deviceSignatureKey.isNotBlank() &&
+            !boundDeviceKey.equals(deviceSignatureKey, ignoreCase = true)
+
+    fun isAllowedOnDevice(currentDeviceKey: String): Boolean {
+        val lockedKey = boundDeviceKey.trim()
+        if (lockedKey.isBlank()) return true
+        val current = currentDeviceKey.trim()
+        if (current.isBlank()) return false
+        return lockedKey.equals(current, ignoreCase = true)
+    }
 
     fun isExpiredAt(nowMillis: Long): Boolean {
         val exp = expiresAtMillis ?: return false

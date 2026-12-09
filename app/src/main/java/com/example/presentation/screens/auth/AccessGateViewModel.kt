@@ -45,6 +45,12 @@ sealed interface AccessGateUiState {
         val isExpired: Boolean
     ) : AccessGateUiState
 
+    data class DeviceMismatch(
+        val activation: UserActivation,
+        val currentDeviceKey: String,
+        val currentDeviceModel: String
+    ) : AccessGateUiState
+
     data class Unlocked(
         val session: UserAccessSession
     ) : AccessGateUiState
@@ -71,11 +77,14 @@ class AccessGateViewModel(
     private val _isSubmitting = MutableStateFlow(false)
     val isSubmitting: StateFlow<Boolean> = _isSubmitting
 
+    val currentDeviceInfo = activationRepository.currentDeviceSignatureInfo()
+
     private val isDirectOwner = ActivationRepository.isOwnerUser(user)
     private val isHandlingInitialDraft = MutableStateFlow(
         initialPendingDraft != null && !isDirectOwner
     )
     private var draftHandled = false
+    private var deviceAutoBindTriggered = false
 
     private val _events = Channel<ActivationFormEvent>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
@@ -216,7 +225,26 @@ class AccessGateViewModel(
                     if (handlingDraft) {
                         AccessGateUiState.Loading
                     } else {
-                        resolveAccessState(user, activation, isDelegatedAdmin)
+                        val state = resolveAccessState(
+                            user = user,
+                            activation = activation,
+                            isDelegatedAdmin = isDelegatedAdmin,
+                            currentDeviceKey = currentDeviceInfo.deviceSignatureKey,
+                            currentDeviceModel = currentDeviceInfo.deviceModel
+                        )
+                        if (state is AccessGateUiState.Unlocked &&
+                            !isDelegatedAdmin &&
+                            activation != null &&
+                            !activation.isDeviceBound &&
+                            currentDeviceInfo.deviceSignatureKey.length >= 8 &&
+                            !deviceAutoBindTriggered
+                        ) {
+                            deviceAutoBindTriggered = true
+                            viewModelScope.launch {
+                                activationRepository.bindCurrentDeviceIfUnbound(user.uid)
+                            }
+                        }
+                        state
                     }
                 }.catch { error ->
                     val firestoreEx = generateSequence(error) { it.cause }
@@ -311,7 +339,9 @@ class AccessGateViewModel(
             user: FirebaseUser,
             activation: UserActivation?,
             isDelegatedAdmin: Boolean,
-            nowMillis: Long = System.currentTimeMillis()
+            nowMillis: Long = System.currentTimeMillis(),
+            currentDeviceKey: String = "",
+            currentDeviceModel: String = ""
         ): AccessGateUiState {
             if (ActivationRepository.isOwnerUser(user) || isDelegatedAdmin) {
                 return AccessGateUiState.Unlocked(
@@ -345,6 +375,15 @@ class AccessGateViewModel(
                         AccessGateUiState.WaitingApproval(activation)
                     } else if (activation.isExpiredAt(nowMillis)) {
                         AccessGateUiState.SuspendedOrExpired(activation, isExpired = true)
+                    } else if (
+                        currentDeviceKey.isNotBlank() &&
+                        !activation.isAllowedOnDevice(currentDeviceKey)
+                    ) {
+                        AccessGateUiState.DeviceMismatch(
+                            activation = activation,
+                            currentDeviceKey = currentDeviceKey,
+                            currentDeviceModel = currentDeviceModel
+                        )
                     } else {
                         AccessGateUiState.Unlocked(
                             UserAccessSession(

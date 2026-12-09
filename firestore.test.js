@@ -36,6 +36,9 @@ function validPendingPayload(uid, email, overrides = {}) {
     status: "PENDING",
     rejectionReason: "",
     usedTrial: false,
+    deviceSignatureKey: "RQ-AAAA-BBBB-CCCC-DDDD-1111",
+    boundDeviceKey: "",
+    deviceModel: "Samsung Galaxy S24",
     createdAt: now,
     updatedAt: now,
     ...overrides,
@@ -59,6 +62,9 @@ function validTrialPayload(uid, email, overrides = {}) {
     status: "APPROVED",
     rejectionReason: "",
     usedTrial: true,
+    deviceSignatureKey: "RQ-TRIAL-1111-2222-3333",
+    boundDeviceKey: "RQ-TRIAL-1111-2222-3333",
+    deviceModel: "Pixel 8",
     createdAt: now,
     updatedAt: now,
     activatedAt: now,
@@ -234,7 +240,7 @@ test("Verified owner can list requests, approve with expiry, reject, suspend, an
   await assertSucceeds(ownerDb.collection("activations").orderBy("updatedAt", "desc").get());
   await assertSucceeds(ownerDb.collection("activations").where("status", "==", "PENDING").get());
 
-  // Owner approves for 180 days as TEAM_LEADER
+  // Owner approves for 180 days as TEAM_LEADER and locks to device key
   const now = new Date(Date.now() - 1000);
   const expires = new Date(Date.now() + 180 * 86400000);
   await assertSucceeds(
@@ -243,9 +249,19 @@ test("Verified owner can list requests, approve with expiry, reject, suspend, an
       approvedDays: 180,
       status: "APPROVED",
       rejectionReason: "",
+      boundDeviceKey: "RQ-AAAA-BBBB-CCCC-DDDD-1111",
       activatedAt: now,
       expiresAt: expires,
       updatedAt: now,
+    })
+  );
+
+  // Active user cannot overwrite boundDeviceKey or hijack onto a second device
+  await assertFails(
+    aliceDb.collection("activations").doc(ALICE_UID).update({
+      boundDeviceKey: "RQ-ATTACKER-DEVICE-9999",
+      deviceSignatureKey: "RQ-ATTACKER-DEVICE-9999",
+      updatedAt: new Date(Date.now() - 500),
     })
   );
 
@@ -257,7 +273,33 @@ test("Verified owner can list requests, approve with expiry, reject, suspend, an
       approvedRole: "NONE",
       approvedDays: 0,
       rejectionReason: "",
+      deviceSignatureKey: "RQ-AAAA-BBBB-CCCC-DDDD-1111",
+      boundDeviceKey: "",
       updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Owner unlocks Alice's device binding -> Alice can claim her new device ONCE
+  await assertSucceeds(
+    ownerDb.collection("activations").doc(ALICE_UID).update({
+      boundDeviceKey: "",
+      updatedAt: new Date(Date.now() - 450),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("activations").doc(ALICE_UID).update({
+      boundDeviceKey: "RQ-NEW-PHONE-5555-6666",
+      deviceSignatureKey: "RQ-NEW-PHONE-5555-6666",
+      deviceModel: "Galaxy S25",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  // Once locked again, Alice cannot rebind to another device
+  await assertFails(
+    aliceDb.collection("activations").doc(ALICE_UID).update({
+      boundDeviceKey: "RQ-THIRD-PHONE-7777",
+      deviceSignatureKey: "RQ-THIRD-PHONE-7777",
+      updatedAt: new Date(Date.now() - 350),
     })
   );
 
@@ -315,6 +357,9 @@ test("Rejected or expired user can resubmit activation request", async () => {
       approvedDays: 0,
       status: "PENDING",
       rejectionReason: "",
+      deviceSignatureKey: "RQ-AAAA-BBBB-CCCC-DDDD-1111",
+      boundDeviceKey: "",
+      deviceModel: "Samsung Galaxy S24",
       updatedAt: new Date(Date.now() - 500),
     })
   );
@@ -361,6 +406,15 @@ test("3-day free trial: allows one-time 3-day self-activation, blocks OWNER role
     )
   );
 
+  // Reject self-trial attempting mismatched boundDeviceKey
+  await assertFails(
+    aliceDb.collection("activations").doc(ALICE_UID).set(
+      validTrialPayload(ALICE_UID, ALICE_EMAIL, {
+        boundDeviceKey: "",
+      })
+    )
+  );
+
   // Valid 3-day free trial creation succeeds
   await assertSucceeds(
     aliceDb.collection("activations").doc(ALICE_UID).set(validTrialPayload(ALICE_UID, ALICE_EMAIL))
@@ -383,6 +437,9 @@ test("3-day free trial: allows one-time 3-day self-activation, blocks OWNER role
       status: "APPROVED",
       rejectionReason: "",
       usedTrial: true,
+      deviceSignatureKey: "RQ-BOB-DEVICE-1234",
+      boundDeviceKey: "RQ-BOB-DEVICE-1234",
+      deviceModel: "Xiaomi 14",
       activatedAt: new Date(Date.now() - 1000),
       expiresAt: new Date(Date.now() + 3 * 86400000 - 5000),
       updatedAt: new Date(Date.now() - 1000),
@@ -410,6 +467,8 @@ test("3-day free trial: allows one-time 3-day self-activation, blocks OWNER role
       status: "PENDING",
       rejectionReason: "",
       usedTrial: false,
+      deviceSignatureKey: "RQ-BOB-DEVICE-1234",
+      boundDeviceKey: "",
       updatedAt: new Date(Date.now() - 200),
     })
   );
@@ -427,6 +486,9 @@ test("3-day free trial: allows one-time 3-day self-activation, blocks OWNER role
       approvedDays: 0,
       status: "PENDING",
       rejectionReason: "",
+      deviceSignatureKey: "RQ-BOB-DEVICE-1234",
+      boundDeviceKey: "",
+      deviceModel: "Xiaomi 14",
       updatedAt: new Date(Date.now() - 200),
     })
   );
@@ -440,19 +502,22 @@ test("3-day free trial: allows one-time 3-day self-activation, blocks OWNER role
       approvedRole: "TEAM_LEADER",
       status: "APPROVED",
       usedTrial: true,
+      deviceSignatureKey: "RQ-BOB-DEVICE-1234",
+      boundDeviceKey: "RQ-BOB-DEVICE-1234",
       activatedAt: new Date(Date.now() - 100),
       expiresAt: new Date(Date.now() + 3 * 86400000 - 5000),
       updatedAt: new Date(Date.now() - 100),
     })
   );
 
-  // Owner approves Bob's renewal request
+  // Owner approves Bob's renewal request and locks to Bob's device
   await assertSucceeds(
     ownerDb.collection("activations").doc(BOB_UID).update({
       approvedRole: "TEAM_LEADER",
       approvedDays: 30,
       status: "APPROVED",
       rejectionReason: "",
+      boundDeviceKey: "RQ-BOB-DEVICE-1234",
       activatedAt: new Date(Date.now() - 50),
       expiresAt: new Date(Date.now() + 30 * 86400000),
       updatedAt: new Date(Date.now() - 50),

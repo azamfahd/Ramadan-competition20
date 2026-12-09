@@ -24,11 +24,23 @@ import kotlinx.coroutines.tasks.await
 import java.util.Date
 
 class ActivationRepository(
-    private val db: FirebaseFirestore
+    private val db: FirebaseFirestore,
+    private val deviceInfoProvider: () -> com.example.security.DeviceSignatureInfo = {
+        com.example.security.DeviceSignatureInfo(
+            deviceSignatureKey = "RQ-DEFAULT-DEVICE",
+            appSignatureSha256 = "",
+            deviceModel = ""
+        )
+    }
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+        db = FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id)),
+        deviceInfoProvider = {
+            com.example.security.DeviceSignatureHelper.readDeviceSignatureInfo(context)
+        }
     )
+
+    fun currentDeviceSignatureInfo(): com.example.security.DeviceSignatureInfo = deviceInfoProvider()
 
     private val activationsCollection get() = db.collection(COLLECTION_ACTIVATIONS)
     private val adminsCollection get() = db.collection(COLLECTION_ADMINS)
@@ -112,6 +124,8 @@ class ActivationRepository(
         val sanitizedOrg = organizationName.trim().take(100)
         val sanitizedNote = note.trim().take(300)
 
+        val deviceInfo = currentDeviceSignatureInfo()
+
         return try {
             val existing = docRef.get().await()
             if (!existing.exists()) {
@@ -122,7 +136,9 @@ class ActivationRepository(
                     organizationName = sanitizedOrg,
                     note = sanitizedNote,
                     requestedRole = sanitizedRole,
-                    requestedPlan = sanitizedPlan
+                    requestedPlan = sanitizedPlan,
+                    deviceSignatureKey = deviceInfo.deviceSignatureKey,
+                    deviceModel = deviceInfo.deviceModel
                 )
                 docRef.set(payload).await()
             } else {
@@ -131,7 +147,9 @@ class ActivationRepository(
                     organizationName = sanitizedOrg,
                     note = sanitizedNote,
                     requestedRole = sanitizedRole,
-                    requestedPlan = sanitizedPlan
+                    requestedPlan = sanitizedPlan,
+                    deviceSignatureKey = deviceInfo.deviceSignatureKey,
+                    deviceModel = deviceInfo.deviceModel
                 )
                 docRef.update(updatePayload).await()
             }
@@ -166,6 +184,8 @@ class ActivationRepository(
             System.currentTimeMillis() + UserActivation.TRIAL_DURATION_DAYS * UserActivation.MILLIS_PER_DAY
         )
 
+        val deviceInfo = currentDeviceSignatureInfo()
+
         return try {
             val existing = docRef.get().await()
             if (!existing.exists()) {
@@ -176,7 +196,9 @@ class ActivationRepository(
                     organizationName = sanitizedOrg,
                     note = sanitizedNote,
                     requestedRole = sanitizedRole,
-                    expiresAtDate = expiresAtDate
+                    expiresAtDate = expiresAtDate,
+                    deviceSignatureKey = deviceInfo.deviceSignatureKey,
+                    deviceModel = deviceInfo.deviceModel
                 )
                 docRef.set(payload).await()
                 Result.success(Unit)
@@ -197,7 +219,9 @@ class ActivationRepository(
                         organizationName = sanitizedOrg,
                         note = sanitizedNote,
                         requestedRole = sanitizedRole,
-                        expiresAtDate = expiresAtDate
+                        expiresAtDate = expiresAtDate,
+                        deviceSignatureKey = deviceInfo.deviceSignatureKey,
+                        deviceModel = deviceInfo.deviceModel
                     )
                     docRef.update(updatePayload).await()
                     Result.success(Unit)
@@ -227,17 +251,22 @@ class ActivationRepository(
         targetUid: String,
         approvedRole: AccessRole,
         approvedDays: Int,
-        isLifetime: Boolean
+        isLifetime: Boolean,
+        boundDeviceKey: String = ""
     ): Result<Unit> {
         val safeRole = if (approvedRole == AccessRole.NONE) AccessRole.MANAGER else approvedRole
         val safeDays = if (isLifetime) 36500 else approvedDays.coerceIn(1, 36500)
         val nowMillis = System.currentTimeMillis()
+        val safeBoundKey = boundDeviceKey.trim()
+            .replace(Regex("[^A-Za-z0-9\\-]"), "")
+            .take(80)
 
         val updates = mutableMapOf<String, Any>(
             "approvedRole" to safeRole.name,
             "approvedDays" to safeDays.toLong(),
             "status" to ActivationStatus.APPROVED.name,
             "rejectionReason" to "",
+            "boundDeviceKey" to safeBoundKey,
             "activatedAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
@@ -251,6 +280,50 @@ class ActivationRepository(
         return try {
             activationsCollection.document(targetUid).update(updates).await()
             syncAdminDelegation(targetUid = targetUid, grantOwner = safeRole == AccessRole.OWNER)
+            Result.success(Unit)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "$COLLECTION_ACTIVATIONS/$targetUid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun bindCurrentDeviceIfUnbound(uid: String): Result<Unit> {
+        val info = currentDeviceSignatureInfo()
+        val cleanKey = info.deviceSignatureKey.trim()
+            .replace(Regex("[^A-Za-z0-9\\-]"), "")
+            .take(80)
+        if (cleanKey.length < 8) {
+            return Result.success(Unit)
+        }
+        val updates = mapOf<String, Any>(
+            "boundDeviceKey" to cleanKey,
+            "deviceSignatureKey" to cleanKey,
+            "deviceModel" to info.deviceModel.trim().take(80),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        return try {
+            activationsCollection.document(uid).update(updates).await()
+            Result.success(Unit)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "$COLLECTION_ACTIVATIONS/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateDeviceBinding(targetUid: String, boundDeviceKey: String): Result<Unit> {
+        val cleanKey = boundDeviceKey.trim()
+            .replace(Regex("[^A-Za-z0-9\\-]"), "")
+            .take(80)
+        val updates = mapOf<String, Any>(
+            "boundDeviceKey" to cleanKey,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        return try {
+            activationsCollection.document(targetUid).update(updates).await()
             Result.success(Unit)
         } catch (ce: CancellationException) {
             throw ce

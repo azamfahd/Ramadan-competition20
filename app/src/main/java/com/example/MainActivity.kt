@@ -46,6 +46,7 @@ import com.example.presentation.screens.auth.ActivationScreen
 import com.example.presentation.screens.auth.AuthScreen
 import com.example.presentation.screens.display.ExternalAudiencePresentation
 import com.example.presentation.theme.RamadanQuizTheme
+import com.example.updates.InAppUpdateHost
 import com.example.updates.ReleaseUpdateMonitor
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
@@ -105,7 +106,9 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background
                     ) {
-                        AuthAndActivationGate()
+                        InAppUpdateHost {
+                            AuthAndActivationGate()
+                        }
                     }
                 }
             }
@@ -256,6 +259,7 @@ private fun AuthAndActivationGate() {
             isLoading = isAuthLoading,
             errorMessage = authError,
             trialState = trialState,
+            deviceSignatureKey = appContainer.deviceSignatureInfo.deviceSignatureKey,
             onStartDirectTrial = { role ->
                 scope.launch {
                     val started = localTrialManager.startDirectTrial(role)
@@ -341,6 +345,7 @@ private fun AccessGateContent(
             ActivationScreen(
                 state = state,
                 userEmail = user.email.orEmpty(),
+                deviceSignatureKey = viewModel.currentDeviceInfo.deviceSignatureKey,
                 isSubmitting = isSubmitting,
                 events = viewModel.events,
                 onSubmitRequest = { name, org, note, role, plan ->

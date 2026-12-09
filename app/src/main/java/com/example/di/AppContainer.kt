@@ -25,8 +25,15 @@ class AppContainer(context: Context) {
         FirebaseFirestore.getInstance(appContext.getString(R.string.firestore_database_id))
     }
 
+    val deviceSignatureInfo by lazy {
+        com.example.security.DeviceSignatureHelper.readDeviceSignatureInfo(appContext)
+    }
+
     val activationRepository: ActivationRepository by lazy {
-        ActivationRepository(firestore)
+        ActivationRepository(
+            db = firestore,
+            deviceInfoProvider = { deviceSignatureInfo }
+        )
     }
 
     private val lanSessionManagerLazy = lazy {

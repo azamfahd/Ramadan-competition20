@@ -23,8 +23,10 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhonelinkLock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.TimerOff
@@ -58,8 +60,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -75,6 +80,7 @@ import kotlinx.coroutines.flow.Flow
 fun ActivationScreen(
     state: AccessGateUiState,
     userEmail: String,
+    deviceSignatureKey: String = "",
     isSubmitting: Boolean,
     events: Flow<ActivationFormEvent>,
     onSubmitRequest: (
@@ -97,6 +103,7 @@ fun ActivationScreen(
     modifier: Modifier = Modifier
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val clipboardManager = LocalClipboardManager.current
 
     LaunchedEffect(events) {
         events.collect { event ->
@@ -192,7 +199,16 @@ fun ActivationScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 item {
-                    SignedInAccountCard(email = userEmail, onSignOut = onSignOut)
+                    SignedInAccountCard(
+                        email = userEmail,
+                        deviceSignatureKey = deviceSignatureKey,
+                        onCopyDeviceKey = {
+                            if (deviceSignatureKey.isNotBlank()) {
+                                clipboardManager.setText(AnnotatedString(deviceSignatureKey))
+                            }
+                        },
+                        onSignOut = onSignOut
+                    )
                 }
 
                 if (activeLocalTrialDays != null && activeLocalTrialDays > 0) {
@@ -276,6 +292,22 @@ fun ActivationScreen(
                                     contentColor = MaterialTheme.colorScheme.onErrorContainer
                                 )
                             }
+                        }
+                    }
+
+                    is AccessGateUiState.DeviceMismatch -> {
+                        item {
+                            StatusBannerCard(
+                                icon = Icons.Filled.PhonelinkLock,
+                                title = "هذا الاشتراك مقيد بجهاز آخر",
+                                subtitle = "لحماية الحساب ومنع التلاعب، هذا التفعيل مرتبط بمفتاح توقيع جهاز مختلف عن هذا الجهاز.\nمفتاح توقيع جهازك الحالي: ${state.currentDeviceKey}\nيرجى التواصل مع مالك البرنامج لفك ربط الجهاز السابق.",
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                actionLabel = "نسخ مفتاح هذا الجهاز",
+                                onAction = {
+                                    clipboardManager.setText(AnnotatedString(state.currentDeviceKey))
+                                }
+                            )
                         }
                     }
 
@@ -541,6 +573,8 @@ fun ActivationScreen(
 @Composable
 private fun SignedInAccountCard(
     email: String,
+    deviceSignatureKey: String,
+    onCopyDeviceKey: () -> Unit,
     onSignOut: () -> Unit
 ) {
     Surface(
@@ -549,33 +583,67 @@ private fun SignedInAccountCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(
-                imageVector = Icons.Filled.Person,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "الحساب المسجل عبر جوجل",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = email.ifBlank { "حساب جوجل" },
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            OutlinedButton(
-                onClick = onSignOut,
-                modifier = Modifier.height(40.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(stringResource(id = R.string.auth_sign_out))
+                Icon(
+                    imageVector = Icons.Filled.Person,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "الحساب المسجل عبر جوجل",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = email.ifBlank { "حساب جوجل" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                OutlinedButton(
+                    onClick = onSignOut,
+                    modifier = Modifier.height(40.dp)
+                ) {
+                    Text(stringResource(id = R.string.auth_sign_out))
+                }
+            }
+            if (deviceSignatureKey.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PhonelinkLock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "مفتاح توقيع الجهاز: $deviceSignatureKey",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onCopyDeviceKey,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = "نسخ مفتاح الجهاز",
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
             }
         }
     }

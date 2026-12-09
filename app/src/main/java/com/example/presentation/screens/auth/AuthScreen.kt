@@ -79,6 +79,7 @@ fun AuthScreen(
     isLoading: Boolean,
     errorMessage: String?,
     trialState: LocalTrialState,
+    deviceSignatureKey: String = "",
     onStartDirectTrial: (AccessRole) -> Unit,
     onResumeDirectTrial: () -> Unit,
     onContinueWithRequest: (PendingActivationDraft) -> Unit,
@@ -324,6 +325,21 @@ fun AuthScreen(
                                 .fillMaxWidth()
                                 .testTag("auth_note_input")
                         )
+
+                        if (deviceSignatureKey.isNotBlank()) {
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "مفتاح توقيع الجهاز المرفق تلقائياً: $deviceSignatureKey",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
 
                         if (!errorMessage.isNullOrBlank()) {
                             AuthErrorBanner(errorMessage = errorMessage)

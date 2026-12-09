@@ -91,6 +91,18 @@
           "type": "boolean",
           "description": "True once the account has claimed its one-time 3-day free trial."
         },
+        "deviceSignatureKey": {
+          "type": "string",
+          "description": "Cryptographic device + APK signing certificate key submitted with the request."
+        },
+        "boundDeviceKey": {
+          "type": "string",
+          "description": "Device signature key locked to the approved subscription (empty if unlocked)."
+        },
+        "deviceModel": {
+          "type": "string",
+          "description": "Device manufacturer and model label."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

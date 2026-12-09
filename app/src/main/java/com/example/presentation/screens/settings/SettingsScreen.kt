@@ -27,11 +27,13 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -61,6 +63,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
+import com.example.R
 import com.example.data.preferences.LocalTrialState
 import com.example.di.appViewModel
 import com.example.domain.model.ThemeMode
@@ -71,6 +75,9 @@ import com.example.presentation.common.components.AppTopBar
 import com.example.presentation.common.components.ConfirmDialog
 import com.example.presentation.common.components.ScreenGuideCard
 import com.example.presentation.theme.GoldLuminous
+import com.example.updates.InAppUpdateDialog
+import com.example.updates.ReleaseUpdateMonitor
+import com.example.updates.UpdateCheckResult
 import kotlinx.coroutines.launch
 
 @Composable
@@ -97,8 +104,11 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val availableUpdate by ReleaseUpdateMonitor.availableUpdateFlow.collectAsStateWithLifecycle()
+    val isCheckingUpdates by ReleaseUpdateMonitor.isCheckingFlow.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var showResetDialog by remember { mutableStateOf(false) }
+    var showManualUpdateDialog by remember { mutableStateOf(false) }
     var isGoogleLoading by remember { mutableStateOf(false) }
     var googleError by remember { mutableStateOf<String?>(null) }
 
@@ -509,6 +519,140 @@ fun SettingsScreen(
                 }
 
                 item {
+                    Card(
+                        shape = MaterialTheme.shapes.medium,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(
+                            width = if (availableUpdate != null) 1.5.dp else 1.dp,
+                            color = if (availableUpdate != null) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                            }
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = context.getString(R.string.settings_updates_title),
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(
+                                        text = "الإصدار المثبّت حالياً: v${BuildConfig.VERSION_NAME}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            val pendingUpdate = availableUpdate
+                            if (pendingUpdate != null) {
+                                Text(
+                                    text = "يتوفر تحديث جديد الآن (v${pendingUpdate.version}) متصل بإصدارات التطبيق الرسمية.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = { showManualUpdateDialog = true },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("settings_open_update_button")
+                                    ) {
+                                        Text("عرض التغييرات والتحديث")
+                                    }
+                                    OutlinedButton(
+                                        enabled = !isCheckingUpdates,
+                                        onClick = {
+                                            scope.launch {
+                                                when (
+                                                    val res = ReleaseUpdateMonitor.checkForUpdateNow(
+                                                        context = context,
+                                                        userInitiated = true
+                                                    )
+                                                ) {
+                                                    is UpdateCheckResult.UpdateAvailable -> showManualUpdateDialog = true
+                                                    UpdateCheckResult.UpToDate -> snackbar.showSnackbar(
+                                                        context.getString(
+                                                            R.string.settings_updates_up_to_date,
+                                                            BuildConfig.VERSION_NAME
+                                                        )
+                                                    )
+                                                    is UpdateCheckResult.Failed -> snackbar.showSnackbar(res.message)
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("settings_recheck_update_button")
+                                    ) {
+                                        Text("فحص")
+                                    }
+                                }
+                            } else {
+                                OutlinedButton(
+                                    enabled = !isCheckingUpdates,
+                                    onClick = {
+                                        scope.launch {
+                                            when (
+                                                val res = ReleaseUpdateMonitor.checkForUpdateNow(
+                                                    context = context,
+                                                    userInitiated = true
+                                                )
+                                            ) {
+                                                is UpdateCheckResult.UpdateAvailable -> showManualUpdateDialog = true
+                                                UpdateCheckResult.UpToDate -> snackbar.showSnackbar(
+                                                    context.getString(
+                                                        R.string.settings_updates_up_to_date,
+                                                        BuildConfig.VERSION_NAME
+                                                    )
+                                                )
+                                                is UpdateCheckResult.Failed -> snackbar.showSnackbar(res.message)
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("settings_check_updates_button")
+                                ) {
+                                    if (isCheckingUpdates) {
+                                        CircularProgressIndicator(
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.height(18.dp).widthIn(min = 18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.widthIn(min = 8.dp))
+                                        Text(context.getString(R.string.settings_updates_checking))
+                                    } else {
+                                        Icon(Icons.Filled.SystemUpdate, contentDescription = null)
+                                        Spacer(modifier = Modifier.widthIn(min = 8.dp))
+                                        Text(context.getString(R.string.settings_updates_check))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "${settings.competitionName} (${settings.hijriYear}) • إعداد: ${settings.organizerName}",
@@ -532,6 +676,27 @@ fun SettingsScreen(
                 showResetDialog = false
             },
             onDismiss = { showResetDialog = false }
+        )
+    }
+
+    val dialogRelease = availableUpdate
+    if (showManualUpdateDialog && dialogRelease != null) {
+        InAppUpdateDialog(
+            release = dialogRelease,
+            onUpdateNow = {
+                showManualUpdateDialog = false
+                ReleaseUpdateMonitor.dismissInAppPrompt(context, dialogRelease.fingerprint)
+                val opened = ReleaseUpdateMonitor.openUpdateDownload(context, dialogRelease)
+                if (!opened) {
+                    scope.launch {
+                        snackbar.showSnackbar(context.getString(R.string.in_app_update_download_failed))
+                    }
+                }
+            },
+            onLater = {
+                showManualUpdateDialog = false
+                ReleaseUpdateMonitor.dismissInAppPrompt(context, dialogRelease.fingerprint)
+            }
         )
     }
 }

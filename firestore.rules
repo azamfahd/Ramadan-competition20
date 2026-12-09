@@ -71,6 +71,9 @@ service cloud.firestore {
              data.status is string && isValidActivationStatus(data.status) &&
              data.rejectionReason is string && data.rejectionReason.size() <= 300 &&
              (!('usedTrial' in data) || data.usedTrial is bool) &&
+             (!('deviceSignatureKey' in data) || (data.deviceSignatureKey is string && data.deviceSignatureKey.size() <= 80 && data.deviceSignatureKey.matches('^[A-Za-z0-9\\-]*$'))) &&
+             (!('boundDeviceKey' in data) || (data.boundDeviceKey is string && data.boundDeviceKey.size() <= 80 && data.boundDeviceKey.matches('^[A-Za-z0-9\\-]*$'))) &&
+             (!('deviceModel' in data) || (data.deviceModel is string && data.deviceModel.size() <= 80)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time &&
              (!('activatedAt' in data) || (data.activatedAt is timestamp && data.activatedAt <= request.time)) &&
@@ -86,6 +89,8 @@ service cloud.firestore {
              data.requestedDays == 3 &&
              data.approvedDays == 3 &&
              data.rejectionReason == '' &&
+             ('deviceSignatureKey' in data) && data.deviceSignatureKey is string && data.deviceSignatureKey.size() >= 8 &&
+             ('boundDeviceKey' in data) && data.boundDeviceKey == data.deviceSignatureKey &&
              ('activatedAt' in data) && data.activatedAt is timestamp && data.activatedAt <= request.time &&
              ('expiresAt' in data) && data.expiresAt is timestamp &&
              data.expiresAt > request.time &&
@@ -122,14 +127,19 @@ service cloud.firestore {
           incoming().keys().hasAll([
             'userId', 'displayName', 'email', 'organizationName', 'note',
             'requestedRole', 'approvedRole', 'requestedPlan', 'requestedDays',
-            'approvedDays', 'status', 'rejectionReason', 'createdAt', 'updatedAt'
+            'approvedDays', 'status', 'rejectionReason', 'deviceSignatureKey',
+            'createdAt', 'updatedAt'
           ]) &&
           incoming().keys().hasOnly([
             'userId', 'displayName', 'email', 'organizationName', 'note',
             'requestedRole', 'approvedRole', 'requestedPlan', 'requestedDays',
-            'approvedDays', 'status', 'rejectionReason', 'usedTrial', 'createdAt', 'updatedAt'
+            'approvedDays', 'status', 'rejectionReason', 'usedTrial',
+            'deviceSignatureKey', 'boundDeviceKey', 'deviceModel',
+            'createdAt', 'updatedAt'
           ]) &&
           (!('usedTrial' in incoming()) || incoming().usedTrial == false) &&
+          incoming().deviceSignatureKey.size() >= 8 &&
+          (!('boundDeviceKey' in incoming()) || incoming().boundDeviceKey == '') &&
           incoming().status == 'PENDING' &&
           incoming().approvedRole == 'NONE' &&
           incoming().approvedDays == 0 &&
@@ -144,12 +154,14 @@ service cloud.firestore {
             'userId', 'displayName', 'email', 'organizationName', 'note',
             'requestedRole', 'approvedRole', 'requestedPlan', 'requestedDays',
             'approvedDays', 'status', 'rejectionReason', 'usedTrial',
+            'deviceSignatureKey', 'boundDeviceKey',
             'createdAt', 'updatedAt', 'activatedAt', 'expiresAt'
           ]) &&
           incoming().keys().hasOnly([
             'userId', 'displayName', 'email', 'organizationName', 'note',
             'requestedRole', 'approvedRole', 'requestedPlan', 'requestedDays',
             'approvedDays', 'status', 'rejectionReason', 'usedTrial',
+            'deviceSignatureKey', 'boundDeviceKey', 'deviceModel',
             'createdAt', 'updatedAt', 'activatedAt', 'expiresAt'
           ]) &&
           isValidSelfTrialFields(incoming())
@@ -165,8 +177,9 @@ service cloud.firestore {
           incoming().keys().hasOnly([
             'userId', 'displayName', 'email', 'organizationName', 'note',
             'requestedRole', 'approvedRole', 'requestedPlan', 'requestedDays',
-            'approvedDays', 'status', 'rejectionReason', 'usedTrial', 'createdAt', 'updatedAt',
-            'activatedAt', 'expiresAt'
+            'approvedDays', 'status', 'rejectionReason', 'usedTrial',
+            'deviceSignatureKey', 'boundDeviceKey', 'deviceModel',
+            'createdAt', 'updatedAt', 'activatedAt', 'expiresAt'
           ])
         )
       );
@@ -178,7 +191,7 @@ service cloud.firestore {
             isOwner() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'approvedRole', 'approvedDays', 'status', 'rejectionReason',
-              'usedTrial', 'activatedAt', 'expiresAt', 'updatedAt'
+              'usedTrial', 'boundDeviceKey', 'activatedAt', 'expiresAt', 'updatedAt'
             ])
           ) ||
           (
@@ -192,11 +205,14 @@ service cloud.firestore {
             incoming().approvedDays == 0 &&
             incoming().rejectionReason == '' &&
             incoming().requestedPlan != 'TRIAL_3_DAYS' &&
+            ('deviceSignatureKey' in incoming()) && incoming().deviceSignatureKey.size() >= 8 &&
+            (!('boundDeviceKey' in incoming()) || incoming().boundDeviceKey == '') &&
             (!('usedTrial' in existing()) || (('usedTrial' in incoming()) && incoming().usedTrial == existing().usedTrial)) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'organizationName', 'note', 'requestedRole',
               'requestedPlan', 'requestedDays', 'approvedRole', 'approvedDays',
-              'status', 'rejectionReason', 'updatedAt'
+              'status', 'rejectionReason', 'deviceSignatureKey', 'boundDeviceKey',
+              'deviceModel', 'updatedAt'
             ])
           ) ||
           (
@@ -207,7 +223,19 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'organizationName', 'note', 'requestedRole',
               'requestedPlan', 'requestedDays', 'approvedRole', 'approvedDays',
-              'status', 'rejectionReason', 'usedTrial', 'activatedAt', 'expiresAt', 'updatedAt'
+              'status', 'rejectionReason', 'usedTrial', 'deviceSignatureKey',
+              'boundDeviceKey', 'deviceModel', 'activatedAt', 'expiresAt', 'updatedAt'
+            ])
+          ) ||
+          (
+            request.auth.uid == userId &&
+            existing().status == 'APPROVED' &&
+            (!('expiresAt' in existing()) || existing().expiresAt > request.time) &&
+            (!('boundDeviceKey' in existing()) || existing().boundDeviceKey == '') &&
+            ('deviceSignatureKey' in incoming()) && incoming().deviceSignatureKey.size() >= 8 &&
+            ('boundDeviceKey' in incoming()) && incoming().boundDeviceKey == incoming().deviceSignatureKey &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'boundDeviceKey', 'deviceSignatureKey', 'deviceModel', 'updatedAt'
             ])
           )
         );

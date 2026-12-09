@@ -197,4 +197,67 @@ class CloudAccessModelsTest {
         assertFalse(com.example.data.repository.ActivationRepository.isOwnerEmail("other@gmail.com", true))
         assertFalse(com.example.data.repository.ActivationRepository.isOwnerEmail(null, true))
     }
+
+    @Test
+    fun `device signature key is deterministic and changes when cert or device id changes`() {
+        val key1 = com.example.security.DeviceSignatureHelper.buildDeviceSignatureKey(
+            packageName = "com.aistudio.ramadanquiz.rmdnqz",
+            signingCertSha256 = "ABC123DEF456",
+            androidId = "device-001"
+        )
+        val key1Again = com.example.security.DeviceSignatureHelper.buildDeviceSignatureKey(
+            packageName = "com.aistudio.ramadanquiz.rmdnqz",
+            signingCertSha256 = "abc123def456",
+            androidId = "device-001"
+        )
+        val keyDifferentDevice = com.example.security.DeviceSignatureHelper.buildDeviceSignatureKey(
+            packageName = "com.aistudio.ramadanquiz.rmdnqz",
+            signingCertSha256 = "ABC123DEF456",
+            androidId = "device-002"
+        )
+        val keyTamperedCert = com.example.security.DeviceSignatureHelper.buildDeviceSignatureKey(
+            packageName = "com.aistudio.ramadanquiz.rmdnqz",
+            signingCertSha256 = "DEAD99BEEF00",
+            androidId = "device-001"
+        )
+
+        assertTrue(key1.startsWith("RQ-"))
+        assertEquals(key1, key1Again)
+        assertFalse(key1 == keyDifferentDevice)
+        assertFalse(key1 == keyTamperedCert)
+    }
+
+    @Test
+    fun `activation device binding blocks mismatched devices and permits unbound or matching devices`() {
+        val now = 1_700_000_000_000L
+        val boundActivation = UserActivation(
+            userId = "u1",
+            displayName = "فهد",
+            email = "fahd@example.com",
+            organizationName = "",
+            note = "",
+            requestedRole = AccessRole.MANAGER,
+            approvedRole = AccessRole.MANAGER,
+            requestedPlan = SubscriptionPlan.ONE_MONTH,
+            requestedDays = 30,
+            approvedDays = 30,
+            status = ActivationStatus.APPROVED,
+            rejectionReason = "",
+            deviceSignatureKey = "RQ-1111-2222-3333",
+            boundDeviceKey = "RQ-1111-2222-3333",
+            createdAtMillis = now,
+            updatedAtMillis = now,
+            activatedAtMillis = now,
+            expiresAtMillis = now + 30L * UserActivation.MILLIS_PER_DAY
+        )
+
+        assertTrue(boundActivation.isDeviceBound)
+        assertTrue(boundActivation.isAllowedOnDevice("RQ-1111-2222-3333"))
+        assertFalse(boundActivation.isAllowedOnDevice("RQ-9999-8888-7777"))
+        assertFalse(boundActivation.isAllowedOnDevice(""))
+
+        val unboundActivation = boundActivation.copy(boundDeviceKey = "")
+        assertFalse(unboundActivation.isDeviceBound)
+        assertTrue(unboundActivation.isAllowedOnDevice("RQ-9999-8888-7777"))
+    }
 }

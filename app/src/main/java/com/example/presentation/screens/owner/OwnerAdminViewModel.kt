@@ -87,7 +87,10 @@ class OwnerAdminViewModel(
                     val matchesSearch = trimmedQuery.isEmpty() ||
                         item.displayName.contains(trimmedQuery, ignoreCase = true) ||
                         item.email.contains(trimmedQuery, ignoreCase = true) ||
-                        item.organizationName.contains(trimmedQuery, ignoreCase = true)
+                        item.organizationName.contains(trimmedQuery, ignoreCase = true) ||
+                        item.deviceSignatureKey.contains(trimmedQuery, ignoreCase = true) ||
+                        item.boundDeviceKey.contains(trimmedQuery, ignoreCase = true) ||
+                        item.deviceModel.contains(trimmedQuery, ignoreCase = true)
                     matchesFilter && matchesSearch
                 }
 
@@ -145,14 +148,17 @@ class OwnerAdminViewModel(
     fun approveRequest(
         item: UserActivation,
         role: AccessRole,
-        plan: SubscriptionPlan
+        plan: SubscriptionPlan,
+        lockToDevice: Boolean = true
     ) {
+        val deviceKeyToBind = if (lockToDevice) item.deviceSignatureKey else ""
         runAction("تم تفعيل حساب ${item.displayName} بصلاحية ${role.titleAr}.") {
             activationRepository.approveActivation(
                 targetUid = item.userId,
                 approvedRole = role,
                 approvedDays = plan.days,
-                isLifetime = plan.isLifetimePlan
+                isLifetime = plan.isLifetimePlan,
+                boundDeviceKey = deviceKeyToBind
             )
         }
     }
@@ -161,14 +167,37 @@ class OwnerAdminViewModel(
         item: UserActivation,
         role: AccessRole,
         days: Int,
-        isLifetime: Boolean
+        isLifetime: Boolean,
+        lockToDevice: Boolean = true
     ) {
+        val deviceKeyToBind = if (lockToDevice) item.deviceSignatureKey else ""
         runAction("تم تفعيل حساب ${item.displayName} بنجاح.") {
             activationRepository.approveActivation(
                 targetUid = item.userId,
                 approvedRole = role,
                 approvedDays = days,
-                isLifetime = isLifetime
+                isLifetime = isLifetime,
+                boundDeviceKey = deviceKeyToBind
+            )
+        }
+    }
+
+    fun resetDeviceBinding(item: UserActivation) {
+        runAction("تم فك ربط الجهاز لحساب ${item.displayName}. سيتم الربط بالجهاز الجديد عند فتح التطبيق.") {
+            activationRepository.updateDeviceBinding(
+                targetUid = item.userId,
+                boundDeviceKey = ""
+            )
+        }
+    }
+
+    fun bindToRequestDevice(item: UserActivation) {
+        val key = item.deviceSignatureKey.trim()
+        if (key.isBlank()) return
+        runAction("تم ربط حساب ${item.displayName} بمفتاح الجهاز المسجل.") {
+            activationRepository.updateDeviceBinding(
+                targetUid = item.userId,
+                boundDeviceKey = key
             )
         }
     }
