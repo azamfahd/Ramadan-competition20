@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -65,11 +66,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
+import com.example.RamadanQuizApp
 import com.example.data.preferences.LocalTrialState
+import com.example.data.repository.AccountVerificationResult
 import com.example.di.appViewModel
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.UserAccessSession
 import com.example.presentation.auth.GoogleAuthHelper
+import com.example.presentation.auth.GoogleAuthHelper.authStateFlow
 import com.example.presentation.auth.GoogleContinueButton
 import com.example.presentation.common.components.AppTopBar
 import com.example.presentation.common.components.ConfirmDialog
@@ -79,6 +83,9 @@ import com.example.updates.InAppUpdateDialog
 import com.example.updates.InAppUpdateDownloader
 import com.example.updates.ReleaseUpdateMonitor
 import com.example.updates.UpdateCheckResult
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
 @Composable
@@ -111,7 +118,81 @@ fun SettingsScreen(
     var showResetDialog by remember { mutableStateOf(false) }
     var showManualUpdateDialog by remember { mutableStateOf(false) }
     var isGoogleLoading by remember { mutableStateOf(false) }
+    var isVerifyingDb by remember { mutableStateOf(false) }
     var googleError by remember { mutableStateOf<String?>(null) }
+    var dbVerificationMessage by remember { mutableStateOf<String?>(null) }
+    var dbVerificationVerified by remember { mutableStateOf<Boolean?>(null) }
+
+    val appContainer = remember(context) {
+        (context.applicationContext as? RamadanQuizApp)?.container
+    }
+    val firebaseUser by remember { Firebase.auth.authStateFlow() }
+        .collectAsStateWithLifecycle(initialValue = runCatching { Firebase.auth.currentUser }.getOrNull())
+
+    val verifyAccountInDatabase: (FirebaseUser) -> Unit = { user ->
+        val container = appContainer
+        if (container != null && !isVerifyingDb) {
+            scope.launch {
+                isVerifyingDb = true
+                googleError = null
+                when (
+                    val res = container.activationRepository.verifyGoogleAccountWithDatabase(
+                        user = user,
+                        deviceSignatureKey = container.deviceSignatureInfo.deviceSignatureKey
+                    )
+                ) {
+                    is AccountVerificationResult.OwnerVerified -> {
+                        dbVerificationVerified = true
+                        dbVerificationMessage =
+                            "تم التحقق من قاعدة البيانات: حساب المالك موثّق (${res.email}). يمكنك الآن فتح لوحة المالك."
+                    }
+                    is AccountVerificationResult.ActivationVerified -> {
+                        dbVerificationVerified = true
+                        dbVerificationMessage =
+                            "تم التحقق من قاعدة البيانات: الاشتراك مفعّل (${res.activation.approvedRole.titleAr}) ومرتبط بالبريد (${res.activation.email})."
+                    }
+                    is AccountVerificationResult.PendingReview -> {
+                        dbVerificationVerified = false
+                        dbVerificationMessage =
+                            "نتيجة الفحص من قاعدة البيانات: طلب التفعيل لهذا الحساب ما زال قيد المراجعة."
+                    }
+                    is AccountVerificationResult.RejectedOrSuspended -> {
+                        dbVerificationVerified = false
+                        dbVerificationMessage = if (res.isExpired) {
+                            "نتيجة الفحص من قاعدة البيانات: انتهت مدة اشتراك هذا الحساب."
+                        } else {
+                            "نتيجة الفحص من قاعدة البيانات: حالة الحساب (${res.activation.status.titleAr})."
+                        }
+                    }
+                    is AccountVerificationResult.DeviceMismatch -> {
+                        dbVerificationVerified = false
+                        dbVerificationMessage =
+                            "نتيجة الفحص من قاعدة البيانات: هذا الحساب مقيد بجهاز آخر (${res.activation.boundDeviceKey})."
+                    }
+                    AccountVerificationResult.NotActivated -> {
+                        dbVerificationVerified = false
+                        dbVerificationMessage =
+                            "نتيجة الفحص من قاعدة البيانات: لا يوجد اشتراك مرتبط بالبريد (${user.email.orEmpty()}) حتى الآن."
+                    }
+                    is AccountVerificationResult.Error -> {
+                        dbVerificationVerified = false
+                        googleError = res.message
+                    }
+                }
+                isVerifyingDb = false
+            }
+        }
+    }
+
+    LaunchedEffect(firebaseUser?.uid) {
+        val current = firebaseUser
+        if (current != null) {
+            verifyAccountInDatabase(current)
+        } else {
+            dbVerificationMessage = null
+            dbVerificationVerified = null
+        }
+    }
 
     var compName by remember(settings.competitionName) { mutableStateOf(settings.competitionName) }
     var organizerName by remember(settings.organizerName) { mutableStateOf(settings.organizerName) }
@@ -147,8 +228,12 @@ fun SettingsScreen(
                     item {
                         SettingsAccountAccessCard(
                             userAccess = userAccess,
+                            firebaseUser = firebaseUser,
                             isGoogleLoading = isGoogleLoading,
+                            isVerifyingDb = isVerifyingDb,
                             googleError = googleError,
+                            dbVerificationMessage = dbVerificationMessage,
+                            dbVerificationVerified = dbVerificationVerified,
                             onGoogleSignInClick = {
                                 googleError = null
                                 onBeforeGoogleSignIn()
@@ -160,70 +245,83 @@ fun SettingsScreen(
                                     )
                                 }
                             },
+                            onVerifyWithDatabaseClick = {
+                                firebaseUser?.let { verifyAccountInDatabase(it) }
+                            },
+                            onGoogleSignOutClick = {
+                                scope.launch {
+                                    GoogleAuthHelper.signOut(context)
+                                    dbVerificationMessage = null
+                                    dbVerificationVerified = null
+                                    googleError = null
+                                }
+                            },
                             onOwnerAdminClick = onOwnerAdminClick,
                             onRequestActivationClick = onSignOut
                         )
                     }
                 }
 
-                item {
-                    ScreenGuideCard(
-                        title = "إعدادات وهوية المسابقة",
-                        summary = "عدّل اسم المسابقة واسم المنظّم والسنة الهجرية، أو نظّم ترتيب الفقرات ونمط مشاركتها (جماعية/فردية).",
-                        bullets = listOf(
-                            "تظهر بيانات المسابقة فوراً في الشاشة الرئيسية وشاشة العرض الجماهيري والتقارير.",
-                            "استخدم «إدارة وترتيب الفقرات» لتغيير ترتيب الفقرات أو تعطيل أي فقرة أو تعديل نقاطها."
-                        )
-                    )
-                }
-
-                // Competition Metadata Card
-                item {
-                    Card(
-                        shape = MaterialTheme.shapes.medium,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text("بيانات المسابقة والتنظيم", style = MaterialTheme.typography.titleMedium)
-                            OutlinedTextField(
-                                value = compName,
-                                onValueChange = { compName = it },
-                                label = { Text("اسم المسابقة") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                if (userAccess.role.canManageCompetition) {
+                    item {
+                        ScreenGuideCard(
+                            title = "إعدادات وهوية المسابقة",
+                            summary = "عدّل اسم المسابقة واسم المنظّم والسنة الهجرية، أو نظّم ترتيب الفقرات ونمط مشاركتها (جماعية/فردية).",
+                            bullets = listOf(
+                                "تظهر بيانات المسابقة فوراً في الشاشة الرئيسية وشاشة العرض الجماهيري والتقارير.",
+                                "استخدم «إدارة وترتيب الفقرات» لتغيير ترتيب الفقرات أو تعطيل أي فقرة أو تعديل نقاطها."
                             )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        )
+                    }
+
+                    // Competition Metadata Card
+                    item {
+                        Card(
+                            shape = MaterialTheme.shapes.medium,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                Text("بيانات المسابقة والتنظيم", style = MaterialTheme.typography.titleMedium)
                                 OutlinedTextField(
-                                    value = organizerName,
-                                    onValueChange = { organizerName = it },
-                                    label = { Text("اسم المنظم / المقدم") },
+                                    value = compName,
+                                    onValueChange = { compName = it },
+                                    label = { Text("اسم المسابقة") },
                                     singleLine = true,
-                                    modifier = Modifier.weight(1.6f)
+                                    modifier = Modifier.fillMaxWidth()
                                 )
-                                OutlinedTextField(
-                                    value = hijriYear,
-                                    onValueChange = { hijriYear = it },
-                                    label = { Text("السنة الهجرية") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            Button(
-                                onClick = { viewModel.setCompetitionMetadata(compName, organizerName, hijriYear) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("settings_save_metadata_button")
-                            ) {
-                                Text("حفظ بيانات المسابقة")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = organizerName,
+                                        onValueChange = { organizerName = it },
+                                        label = { Text("اسم المنظم / المقدم") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1.6f)
+                                    )
+                                    OutlinedTextField(
+                                        value = hijriYear,
+                                        onValueChange = { hijriYear = it },
+                                        label = { Text("السنة الهجرية") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Button(
+                                    onClick = { viewModel.setCompetitionMetadata(compName, organizerName, hijriYear) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("settings_save_metadata_button")
+                                ) {
+                                    Text("حفظ بيانات المسابقة")
+                                }
                             }
                         }
                     }
@@ -286,71 +384,73 @@ fun SettingsScreen(
                     }
                 }
 
-                item {
-                    Card(
-                        shape = MaterialTheme.shapes.medium,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                if (userAccess.role.canManageCompetition) {
+                    item {
+                        Card(
+                            shape = MaterialTheme.shapes.medium,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("إعدادات المسابقة", style = MaterialTheme.typography.titleMedium)
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("عدد المتسابقين المستهدف", style = MaterialTheme.typography.bodyLarge)
-                                    Text(
-                                        "خطة المسابقة المعتمدة: 12 إلى 14 متسابقاً (6–7 في كل فريق)",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(
-                                        onClick = { viewModel.setContestantCount(settings.contestantCount - 1) },
-                                        enabled = settings.contestantCount > 2,
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("settings_contestants_dec")
-                                    ) {
-                                        Icon(Icons.Filled.Remove, contentDescription = "إنقاص")
-                                    }
-                                    Text(
-                                        text = "${settings.contestantCount}",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 8.dp)
-                                    )
-                                    IconButton(
-                                        onClick = { viewModel.setContestantCount(settings.contestantCount + 1) },
-                                        enabled = settings.contestantCount < 30,
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("settings_contestants_inc")
-                                    ) {
-                                        Icon(Icons.Filled.Add, contentDescription = "زيادة")
-                                    }
-                                }
-                            }
+                                Text("إعدادات المسابقة", style = MaterialTheme.typography.titleMedium)
 
-                            HorizontalDivider()
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("عدد المتسابقين المستهدف", style = MaterialTheme.typography.bodyLarge)
+                                        Text(
+                                            "خطة المسابقة المعتمدة: 12 إلى 14 متسابقاً (6–7 في كل فريق)",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { viewModel.setContestantCount(settings.contestantCount - 1) },
+                                            enabled = settings.contestantCount > 2,
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("settings_contestants_dec")
+                                        ) {
+                                            Icon(Icons.Filled.Remove, contentDescription = "إنقاص")
+                                        }
+                                        Text(
+                                            text = "${settings.contestantCount}",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp)
+                                        )
+                                        IconButton(
+                                            onClick = { viewModel.setContestantCount(settings.contestantCount + 1) },
+                                            enabled = settings.contestantCount < 30,
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("settings_contestants_inc")
+                                        ) {
+                                            Icon(Icons.Filled.Add, contentDescription = "زيادة")
+                                        }
+                                    }
+                                }
 
-                            Text("المدة الافتراضية للسؤال (بالثواني)", style = MaterialTheme.typography.bodyLarge)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf(15, 30, 45, 60).forEach { seconds ->
-                                    FilterChip(
-                                        selected = settings.defaultTimerSeconds == seconds,
-                                        onClick = { viewModel.setDefaultTimerSeconds(seconds) },
-                                        label = { Text("$seconds ث") },
-                                        modifier = Modifier.height(48.dp)
-                                    )
+                                HorizontalDivider()
+
+                                Text("المدة الافتراضية للسؤال (بالثواني)", style = MaterialTheme.typography.bodyLarge)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(15, 30, 45, 60).forEach { seconds ->
+                                        FilterChip(
+                                            selected = settings.defaultTimerSeconds == seconds,
+                                            onClick = { viewModel.setDefaultTimerSeconds(seconds) },
+                                            label = { Text("$seconds ث") },
+                                            modifier = Modifier.height(48.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -365,21 +465,23 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column {
-                            ListItem(
-                                leadingContent = {
-                                    Icon(
-                                        Icons.Filled.Tune,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                },
-                                headlineContent = { Text("إدارة وترتيب الفقرات (جماعية / فردية / النقاط)") },
-                                supportingContent = { Text("تعديل ترتيب الفقرات، التفعيل والتعطيل، أو استعادة خطة حمزة الفهيدي") },
-                                modifier = Modifier
-                                    .clickable(onClick = onSectionConfigClick)
-                                    .testTag("settings_sections_config_item")
-                            )
-                            HorizontalDivider()
+                            if (userAccess.role.canManageCompetition) {
+                                ListItem(
+                                    leadingContent = {
+                                        Icon(
+                                            Icons.Filled.Tune,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    headlineContent = { Text("إدارة وترتيب الفقرات (جماعية / فردية / النقاط)") },
+                                    supportingContent = { Text("تعديل ترتيب الفقرات، التفعيل والتعطيل، أو استعادة خطة حمزة الفهيدي") },
+                                    modifier = Modifier
+                                        .clickable(onClick = onSectionConfigClick)
+                                        .testTag("settings_sections_config_item")
+                                )
+                                HorizontalDivider()
+                            }
                             ListItem(
                                 leadingContent = {
                                     Icon(
@@ -394,88 +496,90 @@ fun SettingsScreen(
                                     .clickable(onClick = onGuideClick)
                                     .testTag("settings_guide_item")
                             )
-                            HorizontalDivider()
-                            ListItem(
-                                leadingContent = {
-                                    Icon(
-                                        Icons.Filled.BarChart,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                },
-                                headlineContent = { Text("الإحصائيات والتحليلات") },
-                                supportingContent = { Text("رسوم بيانية لتقدم الفرق والفقرات ودقة المتسابقين") },
-                                modifier = Modifier
-                                    .clickable(onClick = onAnalyticsClick)
-                                    .testTag("settings_analytics_item")
-                            )
-                            HorizontalDivider()
-                            ListItem(
-                                leadingContent = {
-                                    Icon(
-                                        Icons.Filled.History,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                },
-                                headlineContent = { Text("سجل التدقيق والعمليات") },
-                                supportingContent = { Text("متابعة جميع عمليات الاستيراد والتعديلات والتقييم") },
-                                modifier = Modifier
-                                    .clickable(onClick = onAuditLogClick)
-                                    .testTag("settings_audit_item")
-                            )
-                            HorizontalDivider()
-                            ListItem(
-                                leadingContent = {
-                                    Icon(
-                                        Icons.Filled.Download,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                },
-                                headlineContent = { Text("تصدير التقارير") },
-                                supportingContent = { Text("إنشاء ومشاركة تقارير PDF أو Excel أو CSV أو JSON") },
-                                modifier = Modifier
-                                    .clickable(onClick = onExportClick)
-                                    .testTag("settings_export_item")
-                            )
-                            HorizontalDivider()
-                            ListItem(
-                                leadingContent = {
-                                    Icon(
-                                        Icons.Filled.Backup,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                },
-                                headlineContent = { Text("النسخ الاحتياطي والاستعادة") },
-                                supportingContent = { Text("حفظ نسخة كاملة من قاعدة البيانات أو استعادتها") },
-                                modifier = Modifier
-                                    .clickable(onClick = onBackupClick)
-                                    .testTag("settings_backup_item")
-                            )
-                            HorizontalDivider()
-                            ListItem(
-                                leadingContent = {
-                                    Icon(
-                                        Icons.Filled.Delete,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                },
-                                headlineContent = {
-                                    Text(
-                                        "إعادة تعيين بيانات الجلسات",
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                },
-                                supportingContent = {
-                                    Text("حذف الإجابات والنقاط والتحويلات مع إبقاء الفرق وبنك الأسئلة")
-                                },
-                                modifier = Modifier
-                                    .clickable { showResetDialog = true }
-                                    .testTag("settings_reset_item")
-                            )
+                            if (userAccess.role.canManageCompetition) {
+                                HorizontalDivider()
+                                ListItem(
+                                    leadingContent = {
+                                        Icon(
+                                            Icons.Filled.BarChart,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    headlineContent = { Text("الإحصائيات والتحليلات") },
+                                    supportingContent = { Text("رسوم بيانية لتقدم الفرق والفقرات ودقة المتسابقين") },
+                                    modifier = Modifier
+                                        .clickable(onClick = onAnalyticsClick)
+                                        .testTag("settings_analytics_item")
+                                )
+                                HorizontalDivider()
+                                ListItem(
+                                    leadingContent = {
+                                        Icon(
+                                            Icons.Filled.History,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    headlineContent = { Text("سجل التدقيق والعمليات") },
+                                    supportingContent = { Text("متابعة جميع عمليات الاستيراد والتعديلات والتقييم") },
+                                    modifier = Modifier
+                                        .clickable(onClick = onAuditLogClick)
+                                        .testTag("settings_audit_item")
+                                )
+                                HorizontalDivider()
+                                ListItem(
+                                    leadingContent = {
+                                        Icon(
+                                            Icons.Filled.Download,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    headlineContent = { Text("تصدير التقارير") },
+                                    supportingContent = { Text("إنشاء ومشاركة تقارير PDF أو Excel أو CSV أو JSON") },
+                                    modifier = Modifier
+                                        .clickable(onClick = onExportClick)
+                                        .testTag("settings_export_item")
+                                )
+                                HorizontalDivider()
+                                ListItem(
+                                    leadingContent = {
+                                        Icon(
+                                            Icons.Filled.Backup,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    headlineContent = { Text("النسخ الاحتياطي والاستعادة") },
+                                    supportingContent = { Text("حفظ نسخة كاملة من قاعدة البيانات أو استعادتها") },
+                                    modifier = Modifier
+                                        .clickable(onClick = onBackupClick)
+                                        .testTag("settings_backup_item")
+                                )
+                                HorizontalDivider()
+                                ListItem(
+                                    leadingContent = {
+                                        Icon(
+                                            Icons.Filled.Delete,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    headlineContent = {
+                                        Text(
+                                            "إعادة تعيين بيانات الجلسات",
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    supportingContent = {
+                                        Text("حذف الإجابات والنقاط والتحويلات مع إبقاء الفرق وبنك الأسئلة")
+                                    },
+                                    modifier = Modifier
+                                        .clickable { showResetDialog = true }
+                                        .testTag("settings_reset_item")
+                                )
+                            }
                             if (userAccess.role.canOperateOwnerConsole) {
                                 HorizontalDivider()
                                 ListItem(
@@ -505,11 +609,14 @@ fun SettingsScreen(
                                     },
                                     headlineContent = {
                                         Text(
-                                            "تسجيل الخروج (${userAccess.email})",
+                                            "تسجيل الخروج / حالة التفعيل",
                                             color = MaterialTheme.colorScheme.error
                                         )
                                     },
-                                    supportingContent = { Text("الصلاحية الحالية: ${userAccess.role.titleAr}") },
+                                    supportingContent = {
+                                        val suffix = userAccess.email.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                                        Text("الصلاحية الحالية: ${userAccess.role.titleAr}$suffix")
+                                    },
                                     modifier = Modifier
                                         .clickable(onClick = onSignOut)
                                         .testTag("settings_sign_out_item")
@@ -699,14 +806,20 @@ fun SettingsScreen(
 @Composable
 private fun SettingsAccountAccessCard(
     userAccess: UserAccessSession,
+    firebaseUser: FirebaseUser?,
     isGoogleLoading: Boolean,
+    isVerifyingDb: Boolean,
     googleError: String?,
+    dbVerificationMessage: String?,
+    dbVerificationVerified: Boolean?,
     onGoogleSignInClick: () -> Unit,
+    onVerifyWithDatabaseClick: () -> Unit,
+    onGoogleSignOutClick: () -> Unit,
     onOwnerAdminClick: () -> Unit,
     onRequestActivationClick: () -> Unit
 ) {
-    val isSignedIntoGoogle = userAccess.email.isNotBlank() &&
-        userAccess.uid != LocalTrialState.LOCAL_TRIAL_UID
+    val isSignedIntoGoogle = firebaseUser != null
+    val googleEmail = firebaseUser?.email.orEmpty().ifBlank { userAccess.email }
     val remaining = userAccess.remainingDaysAt(System.currentTimeMillis())
 
     Card(
@@ -751,29 +864,26 @@ private fun SettingsAccountAccessCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (isSignedIntoGoogle) {
-                            userAccess.displayName.ifBlank { userAccess.email }
+                            firebaseUser?.displayName?.takeIf { it.isNotBlank() }
+                                ?: userAccess.displayName.ifBlank { googleEmail }
                         } else {
                             "ربط الحساب عبر جوجل (اختياري)"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
+                    val validity = when {
+                        userAccess.role.canOperateOwnerConsole -> "حساب المالك • صلاحية كاملة"
+                        userAccess.isTrial && remaining != null -> "تجربة مجانية (متبقي $remaining يوم)"
+                        userAccess.isLifetime -> "اشتراك مفتوح"
+                        remaining != null -> "متبقي $remaining يوم"
+                        else -> "تفعيل معتمد"
+                    }
                     Text(
                         text = if (isSignedIntoGoogle) {
-                            val validity = when {
-                                userAccess.role.canOperateOwnerConsole -> "حساب المالك • صلاحية كاملة"
-                                userAccess.isLifetime -> "صلاحية مفتوحة"
-                                remaining != null -> "متبقي $remaining يوم"
-                                else -> "اشتراك مفعل"
-                            }
-                            "${userAccess.email} • ${userAccess.role.titleAr} ($validity)"
+                            "$googleEmail • ${userAccess.role.titleAr} ($validity)"
                         } else {
-                            val trialDesc = if (remaining != null) {
-                                "تجربة مجانية مباشرة (متبقي $remaining يوم)"
-                            } else {
-                                "غير مرتبط بحساب جوجل بعد"
-                            }
-                            "$trialDesc • الصلاحية: ${userAccess.role.titleAr}"
+                            "${userAccess.role.titleAr} • $validity"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -808,7 +918,7 @@ private fun SettingsAccountAccessCard(
                         val pendingText = if (userAccess.pendingRequestsCount > 0) {
                             "يوجد ${userAccess.pendingRequestsCount} طلب بانتظار المراجعة"
                         } else {
-                            "تم التحقق من حساب مالك البرنامج بنجاح"
+                            "تم التحقق من حساب مالك البرنامج بنجاح من قاعدة البيانات"
                         }
                         Text(
                             text = pendingText,
@@ -834,55 +944,125 @@ private fun SettingsAccountAccessCard(
                         }
                     }
                 }
-            } else if (!isSignedIntoGoogle) {
+            }
+
+            if (!googleError.isNullOrBlank()) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Text(
+                            text = googleError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
+            }
+
+            if (!dbVerificationMessage.isNullOrBlank()) {
+                val containerColor = when (dbVerificationVerified) {
+                    true -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                    false -> MaterialTheme.colorScheme.secondaryContainer
+                    null -> MaterialTheme.colorScheme.surfaceVariant
+                }
+                val contentColor = when (dbVerificationVerified) {
+                    true -> MaterialTheme.colorScheme.onPrimaryContainer
+                    false -> MaterialTheme.colorScheme.onSecondaryContainer
+                    null -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = containerColor,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_db_verification_banner")
+                ) {
+                    Text(
+                        text = dbVerificationMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = contentColor,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            if (isSignedIntoGoogle) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        enabled = !isVerifyingDb,
+                        onClick = onVerifyWithDatabaseClick,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("settings_verify_google_db_button")
+                    ) {
+                        if (isVerifyingDb) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.height(18.dp).widthIn(min = 18.dp)
+                            )
+                            Spacer(modifier = Modifier.widthIn(min = 6.dp))
+                            Text("جارٍ الفحص…")
+                        } else {
+                            Icon(Icons.Filled.Refresh, contentDescription = null)
+                            Spacer(modifier = Modifier.widthIn(min = 6.dp))
+                            Text("فحص الحساب من القاعدة")
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onGoogleSignOutClick,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("settings_unlink_google_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
+                        Spacer(modifier = Modifier.widthIn(min = 6.dp))
+                        Text("فصل جوجل")
+                    }
+                }
+            } else {
                 Text(
-                    text = "سجّل الدخول بحساب جوجل بعد إرسال طلب التفعيل وموافقة المالك عليه، أو سجّل بحساب مالك البرنامج لإظهار لوحة إدارة قاعدة البيانات وطلبات التفعيل والتحكم بالمستخدمين.",
+                    text = "المتابعة والربط بحساب جوجل ميزة اختيارية بعد إرسال طلب التفعيل والموافقة عليه؛ عند الضغط يتم فحص الحساب والمصادقة مباشرة من قاعدة البيانات السحابية.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                if (!googleError.isNullOrBlank()) {
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.ErrorOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                            Text(
-                                text = googleError,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                        }
-                    }
-                }
-
                 GoogleContinueButton(
-                    isLoading = isGoogleLoading,
+                    isLoading = isGoogleLoading || isVerifyingDb,
                     onClick = onGoogleSignInClick,
                     text = "المتابعة عبر حساب جوجل (اختياري)",
                     testTag = "settings_google_sign_in_button"
                 )
 
-                OutlinedButton(
-                    onClick = onRequestActivationClick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("settings_request_activation_button")
-                ) {
-                    Icon(Icons.Filled.Send, contentDescription = null)
-                    Spacer(modifier = Modifier.widthIn(min = 8.dp))
-                    Text("تقديم طلب تفعيل رسمي للمالك")
+                if (userAccess.isTrial) {
+                    OutlinedButton(
+                        onClick = onRequestActivationClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_request_activation_button")
+                    ) {
+                        Icon(Icons.Filled.Send, contentDescription = null)
+                        Spacer(modifier = Modifier.widthIn(min = 8.dp))
+                        Text("تقديم طلب تفعيل رسمي للمالك")
+                    }
                 }
             }
         }

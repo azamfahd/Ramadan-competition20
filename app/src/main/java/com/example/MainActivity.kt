@@ -58,11 +58,18 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.example.data.preferences.LocalActivationRequestState
 import com.example.data.preferences.LocalTrialState
+import com.example.data.repository.DeviceActivationObservation
+import com.example.data.repository.SubmitActivationOutcome
 import com.example.di.appViewModel
+import com.example.domain.model.AccessRole
+import com.example.domain.model.ActivationStatus
 import com.example.domain.model.AppSettings
 import com.example.domain.model.PendingActivationDraft
 import com.example.domain.model.ThemeMode
+import com.example.domain.model.UserAccessSession
+import com.example.domain.model.UserActivation
 import com.example.presentation.auth.GoogleAuthHelper
 import com.example.presentation.auth.GoogleAuthHelper.authStateFlow
 import com.example.presentation.common.components.LoadingIndicator
@@ -212,54 +219,121 @@ private fun AuthAndActivationGate() {
         (context.applicationContext as RamadanQuizApp).container
     }
     val localTrialManager = appContainer.localTrialManager
+    val localActivationManager = appContainer.localActivationManager
+    val activationRepository = appContainer.activationRepository
+    val deviceSignatureKey = appContainer.deviceSignatureInfo.deviceSignatureKey
 
     val currentUser by Firebase.auth.authStateFlow()
         .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
     val trialStateOrNull by localTrialManager.trialStateFlow
         .collectAsStateWithLifecycle(initialValue = null)
+    val localRequestState by localActivationManager.requestStateFlow
+        .collectAsStateWithLifecycle(initialValue = LocalActivationRequestState())
+    val deviceObservation by remember(deviceSignatureKey) {
+        activationRepository.observeDeviceActivationState(deviceSignatureKey)
+    }.collectAsStateWithLifecycle(initialValue = DeviceActivationObservation.Loading)
 
-    var isAuthLoading by remember { mutableStateOf(false) }
+    var lastManualSyncMillis by remember { mutableStateOf(0L) }
+    var manualServerActivation by remember { mutableStateOf<UserActivation?>(null) }
+
+    LaunchedEffect(deviceObservation) {
+        val synced = deviceObservation as? DeviceActivationObservation.Synced ?: return@LaunchedEffect
+        if (synced.timestampMillis >= lastManualSyncMillis) {
+            manualServerActivation = synced.activation
+            if (synced.activation == null && localRequestState.hasPendingRequest) {
+                localActivationManager.clearRequest()
+            }
+        }
+    }
+
+    val effectiveDeviceActivation = manualServerActivation
+    val isSyncingDeviceStatus = deviceObservation is DeviceActivationObservation.Loading
+
+    var isSubmittingRequest by remember { mutableStateOf(false) }
+    var isCheckingStatus by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
+    var statusInfoMessage by remember { mutableStateOf<String?>(null) }
+    var submittedTransitionNonce by remember { mutableStateOf(0) }
     var pendingDraft by remember { mutableStateOf<PendingActivationDraft?>(null) }
     var forceShowAuth by rememberSaveable { mutableStateOf(false) }
     var openSettingsAfterAuth by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         if (Firebase.auth.currentUser == null) {
-            GoogleAuthHelper.attemptAutoSignIn(
-                context = context,
-                onLoading = { isAuthLoading = it },
-                onError = { authError = it }
-            )
+            GoogleAuthHelper.attemptAutoSignIn(context = context)
         }
     }
 
     val signedInUser = currentUser
     val trialState = trialStateOrNull
+    val nowMillis = System.currentTimeMillis()
+    val deviceApprovedSession: UserAccessSession? = effectiveDeviceActivation
+        ?.takeIf {
+            it.status == ActivationStatus.APPROVED &&
+                it.approvedRole != AccessRole.NONE &&
+                !it.isExpiredAt(nowMillis) &&
+                it.isAllowedOnDevice(deviceSignatureKey)
+        }
+        ?.let { act ->
+            UserAccessSession(
+                uid = act.userId,
+                email = act.email.takeIf { e ->
+                    e.isNotBlank() && !e.endsWith("@ramadanquiz.local", ignoreCase = true)
+                }.orEmpty(),
+                displayName = act.displayName.ifBlank { "مستخدم مفعل" },
+                role = act.approvedRole,
+                expiresAtMillis = act.expiresAtMillis,
+                isLifetime = act.isLifetimeApproval,
+                isTrial = act.isTrialSubscription,
+                activation = act
+            )
+        }
+
+    LaunchedEffect(deviceApprovedSession != null) {
+        if (deviceApprovedSession != null) {
+            forceShowAuth = false
+            authError = null
+            statusInfoMessage = null
+        }
+    }
 
     if (signedInUser != null) {
         var useLocalTrialWhilePending by rememberSaveable(signedInUser.uid) {
             mutableStateOf(false)
+        }
+        var signedInFromSettingsSession by rememberSaveable(signedInUser.uid) {
+            mutableStateOf(openSettingsAfterAuth)
+        }
+        LaunchedEffect(openSettingsAfterAuth) {
+            if (openSettingsAfterAuth) {
+                signedInFromSettingsSession = true
+            }
         }
         LaunchedEffect(pendingDraft) {
             if (pendingDraft != null) {
                 useLocalTrialWhilePending = false
             }
         }
+        val effectiveDraft = pendingDraft ?: (if (localRequestState.hasPendingRequest) localRequestState.toDraft() else null)
         key(signedInUser.uid) {
             AccessGateContent(
                 user = signedInUser,
-                initialPendingDraft = pendingDraft,
-                onDraftConsumed = { pendingDraft = null },
+                initialPendingDraft = effectiveDraft,
+                onDraftConsumed = {
+                    pendingDraft = null
+                    scope.launch { localActivationManager.clearRequest() }
+                },
                 openSettingsOnLaunch = openSettingsAfterAuth,
                 onSettingsOpened = { openSettingsAfterAuth = false },
+                deviceApprovedSession = deviceApprovedSession,
+                keepInAppOnSettingsSignIn = signedInFromSettingsSession,
                 trialState = trialState,
                 useLocalTrialWhilePending = useLocalTrialWhilePending,
                 onStartLocalTrialWhilePending = { role ->
                     scope.launch {
                         val started = localTrialManager.startDirectTrial(role)
-                        val nowMillis = System.currentTimeMillis()
-                        if (started || (trialState?.isActiveNow(nowMillis) == true)) {
+                        val now = System.currentTimeMillis()
+                        if (started || (trialState?.isActiveNow(now) == true)) {
                             useLocalTrialWhilePending = true
                         }
                     }
@@ -280,6 +354,7 @@ private fun AuthAndActivationGate() {
                 onSignOut = {
                     pendingDraft = null
                     useLocalTrialWhilePending = false
+                    signedInFromSettingsSession = false
                     forceShowAuth = true
                     openSettingsAfterAuth = false
                     scope.launch {
@@ -290,7 +365,17 @@ private fun AuthAndActivationGate() {
         }
     } else if (trialState == null) {
         LoadingIndicator(modifier = Modifier.fillMaxSize())
-    } else if (!forceShowAuth && trialState.isActiveNow(System.currentTimeMillis())) {
+    } else if (!forceShowAuth && deviceApprovedSession != null) {
+        RamadanQuizNavGraph(
+            userAccess = deviceApprovedSession,
+            onBeforeSettingsGoogleSignIn = {
+                openSettingsAfterAuth = true
+            },
+            onSignOut = {
+                forceShowAuth = true
+            }
+        )
+    } else if (!forceShowAuth && trialState.isActiveNow(nowMillis)) {
         LaunchedEffect(trialState.startedAtMillis) {
             localTrialManager.touchClock()
         }
@@ -305,48 +390,145 @@ private fun AuthAndActivationGate() {
         )
     } else {
         AuthScreen(
-            isLoading = isAuthLoading,
+            isLoading = isSubmittingRequest,
+            isCheckingStatus = isCheckingStatus || (isSyncingDeviceStatus && effectiveDeviceActivation == null),
             errorMessage = authError,
+            statusInfoMessage = statusInfoMessage,
             trialState = trialState,
-            deviceSignatureKey = appContainer.deviceSignatureInfo.deviceSignatureKey,
+            deviceSignatureKey = deviceSignatureKey,
+            localRequestState = localRequestState,
+            serverActivation = effectiveDeviceActivation,
+            submittedTransitionNonce = submittedTransitionNonce,
             onStartDirectTrial = { role ->
                 scope.launch {
                     val started = localTrialManager.startDirectTrial(role)
-                    if (started) {
+                    if (started || trialState.isActiveNow(System.currentTimeMillis())) {
                         forceShowAuth = false
                         authError = null
-                    } else if (trialState.isActiveNow(System.currentTimeMillis())) {
-                        forceShowAuth = false
-                        authError = null
+                        statusInfoMessage = null
                     } else {
-                        authError = "تم استخدام التجربة المجانية على هذا الجهاز مسبقاً. أرسل طلب التفعيل ثم تابع عبر جوجل."
+                        authError = "تم استخدام التجربة المجانية على هذا الجهاز مسبقاً. أرسل طلب التفعيل إلى قاعدة البيانات أدناه."
                     }
                 }
             },
             onResumeDirectTrial = {
                 forceShowAuth = false
                 authError = null
+                statusInfoMessage = null
             },
-            onContinueWithRequest = { draft ->
-                pendingDraft = draft
-                openSettingsAfterAuth = false
+            onSubmitDirectRequest = { draft ->
+                if (isSubmittingRequest) return@AuthScreen
                 scope.launch {
-                    GoogleAuthHelper.onGoogleSignInClicked(
-                        context = context,
-                        onLoading = { isAuthLoading = it },
-                        onError = { authError = it }
+                    isSubmittingRequest = true
+                    authError = null
+                    statusInfoMessage = null
+                    val result = activationRepository.submitDeviceActivationRequest(
+                        displayName = draft.displayName,
+                        organizationName = draft.organizationName,
+                        note = draft.note,
+                        email = draft.email,
+                        requestedRole = draft.requestedRole,
+                        requestedPlan = draft.requestedPlan
                     )
+                    result.fold(
+                        onSuccess = { submitResult ->
+                            val confirmed = submitResult.activation
+                            lastManualSyncMillis = System.currentTimeMillis()
+                            manualServerActivation = confirmed
+                            localActivationManager.saveRequest(
+                                draft = draft,
+                                deviceSignatureKey = deviceSignatureKey
+                            )
+                            submittedTransitionNonce++
+                            when (submitResult.outcome) {
+                                SubmitActivationOutcome.SUBMITTED -> {
+                                    statusInfoMessage =
+                                        "تم حفظ الطلب في قاعدة البيانات السحابية بنجاح، وهو الآن قيد انتظار موافقة المالك."
+                                }
+                                SubmitActivationOutcome.ALREADY_PENDING -> {
+                                    statusInfoMessage =
+                                        "لديك طلب تفعيل مسجّل بالفعل في قاعدة البيانات وقيد مراجعة المالك."
+                                }
+                                SubmitActivationOutcome.ALREADY_APPROVED -> {
+                                    forceShowAuth = false
+                                    statusInfoMessage = "جهازك مفعّل بالفعل، جارٍ فتح البرنامج..."
+                                }
+                            }
+                        },
+                        onFailure = { err ->
+                            authError = "تعذر إرسال الطلب إلى قاعدة البيانات: ${activationRepository.describeFirestoreFailure(err)}"
+                        }
+                    )
+                    isSubmittingRequest = false
                 }
             },
-            onDirectGoogleSignInClick = {
-                pendingDraft = null
-                openSettingsAfterAuth = false
+            onCheckDatabaseStatus = {
+                if (isCheckingStatus) return@AuthScreen
                 scope.launch {
-                    GoogleAuthHelper.onGoogleSignInClicked(
-                        context = context,
-                        onLoading = { isAuthLoading = it },
-                        onError = { authError = it }
+                    isCheckingStatus = true
+                    authError = null
+                    statusInfoMessage = null
+                    val res = activationRepository.checkDeviceActivationOnServer(deviceSignatureKey)
+                    res.fold(
+                        onSuccess = { act ->
+                            lastManualSyncMillis = System.currentTimeMillis()
+                            manualServerActivation = act
+                            val now = System.currentTimeMillis()
+                            when {
+                                act == null -> {
+                                    localActivationManager.clearRequest()
+                                    statusInfoMessage =
+                                        "لا يوجد طلب مسجل لهذا الجهاز في قاعدة البيانات حتى الآن. يمكنك تعبئة النموذج وإرساله."
+                                }
+                                act.status == ActivationStatus.PENDING -> {
+                                    submittedTransitionNonce++
+                                    statusInfoMessage =
+                                        "تم الفحص من قاعدة البيانات: طلبك محفوظ بنجاح وما زال قيد مراجعة المالك."
+                                }
+                                act.status == ActivationStatus.REJECTED -> {
+                                    submittedTransitionNonce++
+                                    authError =
+                                        "تم رفض الطلب السابق من قِبل المالك: ${act.rejectionReason.ifBlank { "يمكنك تعديل البيانات وإعادة الإرسال." }}"
+                                }
+                                act.status == ActivationStatus.SUSPENDED -> {
+                                    submittedTransitionNonce++
+                                    authError =
+                                        "تم إيقاف هذا الاشتراك مؤقتاً: ${act.rejectionReason.ifBlank { "تواصل مع المالك." }}"
+                                }
+                                act.status == ActivationStatus.APPROVED -> {
+                                    when {
+                                        act.approvedRole == AccessRole.NONE -> {
+                                            submittedTransitionNonce++
+                                            statusInfoMessage = "طلبك قيد المراجعة."
+                                        }
+                                        act.isExpiredAt(now) -> {
+                                            submittedTransitionNonce++
+                                            authError = "انتهت مدة اشتراك هذا الجهاز. يمكنك إرسال طلب تجديد أدناه."
+                                        }
+                                        !act.isAllowedOnDevice(deviceSignatureKey) -> {
+                                            submittedTransitionNonce++
+                                            authError = "هذا الاشتراك مقيد بجهاز آخر (${act.boundDeviceKey})."
+                                        }
+                                        else -> {
+                                            forceShowAuth = false
+                                            statusInfoMessage = "تم التحقق من التفعيل بنجاح!"
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        onFailure = { err ->
+                            authError = activationRepository.describeFirestoreFailure(err)
+                        }
                     )
+                    isCheckingStatus = false
+                }
+            },
+            onClearLocalRequest = {
+                authError = null
+                statusInfoMessage = null
+                scope.launch {
+                    localActivationManager.clearRequest()
                 }
             }
         )
@@ -360,9 +542,11 @@ private fun AccessGateContent(
     onDraftConsumed: () -> Unit,
     openSettingsOnLaunch: Boolean,
     onSettingsOpened: () -> Unit,
+    deviceApprovedSession: UserAccessSession?,
+    keepInAppOnSettingsSignIn: Boolean,
     trialState: LocalTrialState?,
     useLocalTrialWhilePending: Boolean,
-    onStartLocalTrialWhilePending: (com.example.domain.model.AccessRole) -> Unit,
+    onStartLocalTrialWhilePending: (AccessRole) -> Unit,
     onResumeLocalTrialWhilePending: () -> Unit,
     onExitLocalTrialToWaiting: () -> Unit,
     onTouchTrialClock: () -> Unit,
@@ -387,22 +571,19 @@ private fun AccessGateContent(
     val canStartLocalTrial = trialState != null && !trialState.hasUsedTrial
 
     val state = gateState
-    val isPendingTrial = state is AccessGateUiState.WaitingApproval &&
-        useLocalTrialWhilePending &&
-        activeTrialState != null &&
-        activeLocalTrialDays != null &&
-        activeLocalTrialDays > 0
+    val isPendingTrial = (state is AccessGateUiState.WaitingApproval && useLocalTrialWhilePending && activeTrialState != null && (activeLocalTrialDays ?: 0) > 0) ||
+        (keepInAppOnSettingsSignIn && deviceApprovedSession == null && activeTrialState != null && state !is AccessGateUiState.Unlocked && state !is AccessGateUiState.Loading)
 
     when {
-        state is AccessGateUiState.Loading -> {
+        state is AccessGateUiState.Loading && deviceApprovedSession == null -> {
             LoadingIndicator(modifier = Modifier.fillMaxSize())
         }
 
-        state is AccessGateUiState.Unlocked || isPendingTrial -> {
-            val activeSession = if (state is AccessGateUiState.Unlocked) {
-                state.session
-            } else {
-                activeTrialState!!.toSession()
+        state is AccessGateUiState.Unlocked || deviceApprovedSession != null || isPendingTrial -> {
+            val activeSession = when {
+                state is AccessGateUiState.Unlocked -> state.session
+                deviceApprovedSession != null -> deviceApprovedSession
+                else -> activeTrialState!!.toSession()
             }
 
             if (isPendingTrial) {
@@ -413,7 +594,7 @@ private fun AccessGateContent(
 
             Column(modifier = Modifier.fillMaxSize()) {
                 AnimatedVisibility(
-                    visible = isPendingTrial,
+                    visible = state is AccessGateUiState.WaitingApproval && isPendingTrial && deviceApprovedSession == null,
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut()
                 ) {
@@ -423,7 +604,8 @@ private fun AccessGateContent(
                     )
                 }
 
-                val graphContainerModifier = if (isPendingTrial) {
+                val showBanner = state is AccessGateUiState.WaitingApproval && isPendingTrial && deviceApprovedSession == null
+                val graphContainerModifier = if (showBanner) {
                     Modifier
                         .weight(1f)
                         .fillMaxWidth()
@@ -449,7 +631,7 @@ private fun AccessGateContent(
             val waitingRole = (state as? AccessGateUiState.WaitingApproval)
                 ?.activation
                 ?.requestedRole
-                ?: com.example.domain.model.AccessRole.MANAGER
+                ?: AccessRole.MANAGER
             ActivationScreen(
                 state = state,
                 userEmail = user.email.orEmpty(),

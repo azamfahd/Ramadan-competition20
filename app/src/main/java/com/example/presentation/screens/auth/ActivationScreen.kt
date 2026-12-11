@@ -377,57 +377,18 @@ fun ActivationScreen(
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Text(
-                                    text = "1. اختر الصلاحية المطلوبة",
+                                    text = "1. نوع الطلب (الصلاحية المطلوبة)",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
 
-                                AccessRole.requestableRoles.forEach { role ->
-                                    val isSelected = selectedRole == role
-                                    Surface(
-                                        shape = MaterialTheme.shapes.medium,
-                                        color = if (isSelected) {
-                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                                        },
-                                        border = BorderStroke(
-                                            width = if (isSelected) 1.5.dp else 1.dp,
-                                            color = if (isSelected) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                                            }
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { selectedRole = role }
-                                            .testTag("activation_role_${role.name.lowercase()}")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            RadioButton(
-                                                selected = isSelected,
-                                                onClick = { selectedRole = role }
-                                            )
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = role.titleAr,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                                Text(
-                                                    text = role.descriptionAr,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                                AccessRoleDropdownButton(
+                                    selectedRole = selectedRole,
+                                    onRoleSelected = { selectedRole = it },
+                                    enabled = !isSubmitting,
+                                    buttonTestTag = "activation_role_dropdown_button",
+                                    itemTestTagPrefix = "activation_role"
+                                )
 
                                 Text(
                                     text = "2. اختر مدة الاشتراك المطلوبة",

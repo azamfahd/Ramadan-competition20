@@ -140,6 +140,7 @@ class OwnerAdminViewModel(
     }
 
     fun retry() {
+        activationRepository.triggerOwnerListRefresh()
         retryTrigger.value++
     }
 

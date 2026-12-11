@@ -115,12 +115,26 @@ service cloud.firestore {
       allow delete: if isOwner() && isValidId(userId);
     }
 
-    match /activations/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isOwner());
-      allow list: if isOwner();
+    function isDeviceRequestId(userId) {
+      return isValidId(userId) && userId.matches('^device_RQ-[A-Za-z0-9\\-]+$');
+    }
 
-      allow create: if isSignedIn() && isValidId(userId) && isValidActivation(incoming()) && (
+    match /activations/{userId} {
+      allow get: if isValidId(userId) && (
+        (isSignedIn() && (request.auth.uid == userId || isOwner())) ||
+        isDeviceRequestId(userId)
+      );
+      allow list: if isOwner() || (
+        isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        ('email' in request.auth.token) &&
+        request.auth.token.email is string &&
+        resource.data.email == request.auth.token.email.lower()
+      );
+
+      allow create: if isValidId(userId) && isValidActivation(incoming()) && (
         (
+          isSignedIn() &&
           request.auth.uid == userId &&
           incoming().userId == request.auth.uid &&
           (!('email' in request.auth.token) || request.auth.token.email == null || incoming().email.lower() == request.auth.token.email.lower()) &&
@@ -147,6 +161,33 @@ service cloud.firestore {
           incoming().requestedPlan != 'TRIAL_3_DAYS'
         ) ||
         (
+          isDeviceRequestId(userId) &&
+          incoming().userId == userId &&
+          userId == ('device_' + incoming().deviceSignatureKey) &&
+          incoming().keys().hasAll([
+            'userId', 'displayName', 'email', 'organizationName', 'note',
+            'requestedRole', 'approvedRole', 'requestedPlan', 'requestedDays',
+            'approvedDays', 'status', 'rejectionReason', 'deviceSignatureKey',
+            'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'displayName', 'email', 'organizationName', 'note',
+            'requestedRole', 'approvedRole', 'requestedPlan', 'requestedDays',
+            'approvedDays', 'status', 'rejectionReason', 'usedTrial',
+            'deviceSignatureKey', 'boundDeviceKey', 'deviceModel',
+            'createdAt', 'updatedAt'
+          ]) &&
+          (!('usedTrial' in incoming()) || incoming().usedTrial == false) &&
+          incoming().deviceSignatureKey.size() >= 8 &&
+          (!('boundDeviceKey' in incoming()) || incoming().boundDeviceKey == '') &&
+          incoming().status == 'PENDING' &&
+          incoming().approvedRole == 'NONE' &&
+          incoming().approvedDays == 0 &&
+          incoming().rejectionReason == '' &&
+          incoming().requestedPlan != 'TRIAL_3_DAYS'
+        ) ||
+        (
+          isSignedIn() &&
           request.auth.uid == userId &&
           incoming().userId == request.auth.uid &&
           (!('email' in request.auth.token) || request.auth.token.email == null || incoming().email.lower() == request.auth.token.email.lower()) &&
@@ -184,7 +225,7 @@ service cloud.firestore {
         )
       );
 
-      allow update: if isSignedIn() && isValidId(userId) && isValidActivation(incoming()) &&
+      allow update: if isValidId(userId) && isValidActivation(incoming()) &&
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt && (
           (
@@ -195,6 +236,7 @@ service cloud.firestore {
             ])
           ) ||
           (
+            isSignedIn() &&
             request.auth.uid == userId &&
             (
               existing().status in ['PENDING', 'REJECTED'] ||
@@ -216,6 +258,42 @@ service cloud.firestore {
             ])
           ) ||
           (
+            isDeviceRequestId(userId) &&
+            userId == ('device_' + existing().deviceSignatureKey) &&
+            (
+              existing().status in ['PENDING', 'REJECTED'] ||
+              (existing().status == 'APPROVED' && ('expiresAt' in existing()) && existing().expiresAt < request.time)
+            ) &&
+            incoming().status == 'PENDING' &&
+            incoming().approvedRole == 'NONE' &&
+            incoming().approvedDays == 0 &&
+            incoming().rejectionReason == '' &&
+            incoming().requestedPlan != 'TRIAL_3_DAYS' &&
+            ('deviceSignatureKey' in incoming()) && incoming().deviceSignatureKey == existing().deviceSignatureKey &&
+            (!('boundDeviceKey' in incoming()) || incoming().boundDeviceKey == '') &&
+            (!('usedTrial' in existing()) || (('usedTrial' in incoming()) && incoming().usedTrial == existing().usedTrial)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'email', 'organizationName', 'note', 'requestedRole',
+              'requestedPlan', 'requestedDays', 'approvedRole', 'approvedDays',
+              'status', 'rejectionReason', 'deviceSignatureKey', 'boundDeviceKey',
+              'deviceModel', 'updatedAt'
+            ])
+          ) ||
+          (
+            isSignedIn() &&
+            isDeviceRequestId(userId) &&
+            existing().status == 'APPROVED' &&
+            (!('expiresAt' in existing()) || existing().expiresAt > request.time) &&
+            request.auth.token.email_verified == true &&
+            ('email' in request.auth.token) &&
+            request.auth.token.email is string &&
+            incoming().email.lower() == request.auth.token.email.lower() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'email', 'updatedAt'
+            ])
+          ) ||
+          (
+            isSignedIn() &&
             request.auth.uid == userId &&
             (!('usedTrial' in existing()) || existing().usedTrial == false) &&
             existing().status in ['PENDING', 'REJECTED'] &&
@@ -228,6 +306,7 @@ service cloud.firestore {
             ])
           ) ||
           (
+            isSignedIn() &&
             request.auth.uid == userId &&
             existing().status == 'APPROVED' &&
             (!('expiresAt' in existing()) || existing().expiresAt > request.time) &&

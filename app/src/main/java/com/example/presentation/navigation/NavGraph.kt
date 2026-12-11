@@ -128,7 +128,7 @@ fun RamadanQuizNavGraph(
         if (openSettingsOnLaunch) Screen.Home.route else Screen.Splash.route
     }
     LaunchedEffect(openSettingsOnLaunch, userAccess.role) {
-        if (openSettingsOnLaunch && userAccess.role.canManageCompetition) {
+        if (openSettingsOnLaunch && userAccess.role != com.example.domain.model.AccessRole.NONE) {
             navController.navigate(Screen.Settings.route) {
                 launchSingleTop = true
             }
@@ -272,7 +272,7 @@ fun RamadanQuizNavGraph(
                             )
 
                             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                            Text("التقارير والإعدادات", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            Text("التقارير والتحليلات", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                             NavigationDrawerItem(
                                 label = { Text("الإحصائيات والرسوم البيانية") },
                                 selected = currentRoute == Screen.Analytics.route,
@@ -282,25 +282,28 @@ fun RamadanQuizNavGraph(
                                 },
                                 icon = { Icon(Icons.Filled.BarChart, null) }
                             )
-                            NavigationDrawerItem(
-                                label = { Text("إعدادات البرنامج والنسخ") },
-                                selected = currentRoute == Screen.Settings.route,
-                                onClick = {
-                                    scope.launch { drawerState.close() }
-                                    navController.navigate(Screen.Settings.route) { launchSingleTop = true }
-                                },
-                                icon = { Icon(Icons.Filled.Settings, null) }
-                            )
-                            NavigationDrawerItem(
-                                label = { Text("دليل المسابقة والشروط") },
-                                selected = currentRoute == Screen.CompetitionGuide.route,
-                                onClick = {
-                                    scope.launch { drawerState.close() }
-                                    navController.navigate(Screen.CompetitionGuide.route) { launchSingleTop = true }
-                                },
-                                icon = { Icon(Icons.Filled.MenuBook, null) }
-                            )
                         }
+
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        Text("الإعدادات والدليل", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        NavigationDrawerItem(
+                            label = { Text("الإعدادات وحساب جوجل") },
+                            selected = currentRoute == Screen.Settings.route,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                navController.navigate(Screen.Settings.route) { launchSingleTop = true }
+                            },
+                            icon = { Icon(Icons.Filled.Settings, null) }
+                        )
+                        NavigationDrawerItem(
+                            label = { Text("دليل المسابقة والشروط") },
+                            selected = currentRoute == Screen.CompetitionGuide.route,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                navController.navigate(Screen.CompetitionGuide.route) { launchSingleTop = true }
+                            },
+                            icon = { Icon(Icons.Filled.MenuBook, null) }
+                        )
 
                         if (userAccess.role.canOperateOwnerConsole) {
                             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
@@ -450,9 +453,7 @@ fun RamadanQuizNavGraph(
                                     if (userAccess.role.canManageCompetition) navController.navigate(Screen.Days.route)
                                 },
                                 onLeaderboard = { navController.navigate(Screen.Leaderboard.route) },
-                                onSettings = {
-                                    if (userAccess.role.canManageCompetition) navController.navigate(Screen.Settings.route)
-                                },
+                                onSettings = { navController.navigate(Screen.Settings.route) },
                                 onStartDay = { dayId ->
                                     if (userAccess.role.canManageCompetition) navController.navigate(Screen.Session.create(dayId))
                                 },
@@ -701,23 +702,19 @@ fun RamadanQuizNavGraph(
                     }
 
                     composable(Screen.Settings.route) {
-                        if (!userAccess.role.canManageCompetition) {
-                            RedirectToHome(navController)
-                        } else {
-                            SettingsScreen(
-                                onBack = { navController.popBackStack() },
-                                onSectionConfigClick = { navController.navigate(Screen.SectionConfig.route) },
-                                onGuideClick = { navController.navigate(Screen.CompetitionGuide.route) },
-                                onBackupClick = { navController.navigate(Screen.Backup.route) },
-                                onExportClick = { navController.navigate(Screen.Export.route) },
-                                onAuditLogClick = { navController.navigate(Screen.AuditLog.route) },
-                                onAnalyticsClick = { navController.navigate(Screen.Analytics.route) },
-                                onOwnerAdminClick = { navController.navigate(Screen.OwnerAdmin.route) },
-                                onBeforeGoogleSignIn = onBeforeSettingsGoogleSignIn,
-                                onSignOut = onSignOut,
-                                userAccess = userAccess
-                            )
-                        }
+                        SettingsScreen(
+                            onBack = { navController.popBackStack() },
+                            onSectionConfigClick = { navController.navigate(Screen.SectionConfig.route) },
+                            onGuideClick = { navController.navigate(Screen.CompetitionGuide.route) },
+                            onBackupClick = { navController.navigate(Screen.Backup.route) },
+                            onExportClick = { navController.navigate(Screen.Export.route) },
+                            onAuditLogClick = { navController.navigate(Screen.AuditLog.route) },
+                            onAnalyticsClick = { navController.navigate(Screen.Analytics.route) },
+                            onOwnerAdminClick = { navController.navigate(Screen.OwnerAdmin.route) },
+                            onBeforeGoogleSignIn = onBeforeSettingsGoogleSignIn,
+                            onSignOut = onSignOut,
+                            userAccess = userAccess
+                        )
                     }
 
                     composable(Screen.SectionConfig.route) {

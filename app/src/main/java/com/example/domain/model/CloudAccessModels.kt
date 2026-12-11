@@ -115,7 +115,8 @@ data class PendingActivationDraft(
     val organizationName: String,
     val note: String,
     val requestedRole: AccessRole,
-    val requestedPlan: SubscriptionPlan
+    val requestedPlan: SubscriptionPlan,
+    val email: String = ""
 ) {
     val isTrialRequest: Boolean
         get() = requestedPlan.isTrial

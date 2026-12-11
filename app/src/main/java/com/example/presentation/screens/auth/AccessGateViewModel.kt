@@ -229,7 +229,7 @@ class AccessGateViewModel(
                     }
             } else {
                 combine(
-                    activationRepository.observeMyActivation(user.uid),
+                    activationRepository.observeMyActivationForUser(user, currentDeviceInfo.deviceSignatureKey),
                     activationRepository.observeIsDelegatedAdmin(user.uid),
                     isHandlingInitialDraft
                 ) { activation, isDelegatedAdmin, handlingDraft ->
@@ -252,7 +252,7 @@ class AccessGateViewModel(
                         ) {
                             deviceAutoBindTriggered = true
                             viewModelScope.launch {
-                                activationRepository.bindCurrentDeviceIfUnbound(user.uid)
+                                activationRepository.bindCurrentDeviceIfUnbound(activation.userId)
                             }
                         }
                         state

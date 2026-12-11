@@ -349,4 +349,14 @@ class CloudAccessModelsTest {
             outcomes.toSet()
         )
     }
+
+    @Test
+    fun `firestore rest client parses nanosecond iso timestamps accurately`() {
+        val tsMillis = com.example.data.remote.FirestoreRestClient.parseIsoTimestamp("2026-12-10T03:29:42.123456789Z")
+        assertTrue(tsMillis != null && tsMillis > 1_700_000_000_000L)
+
+        val secondPrecisionMillis = com.example.data.remote.FirestoreRestClient.parseIsoTimestamp("2026-12-10T03:29:42Z")
+        assertTrue(secondPrecisionMillis != null && secondPrecisionMillis > 1_700_000_000_000L)
+        assertEquals(tsMillis!! - 123L, secondPrecisionMillis)
+    }
 }

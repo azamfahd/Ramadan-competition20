@@ -20,9 +20,18 @@ class AppContainer(context: Context) {
     private val quizAudioPlayerLazy = lazy { QuizAudioPlayer() }
     val quizAudioPlayer: QuizAudioPlayer by quizAudioPlayerLazy
     val localTrialManager: LocalTrialManager by lazy { LocalTrialManager(appContext) }
+    val localActivationManager: com.example.data.preferences.LocalActivationManager by lazy {
+        com.example.data.preferences.LocalActivationManager(appContext)
+    }
 
     val firestore: FirebaseFirestore by lazy {
-        FirebaseFirestore.getInstance(appContext.getString(R.string.firestore_database_id))
+        val dbId = runCatching { appContext.getString(R.string.firestore_database_id).trim() }
+            .getOrDefault("(default)")
+        if (dbId.isBlank() || dbId == "(default)") {
+            FirebaseFirestore.getInstance()
+        } else {
+            FirebaseFirestore.getInstance(dbId)
+        }
     }
 
     val deviceSignatureInfo by lazy {

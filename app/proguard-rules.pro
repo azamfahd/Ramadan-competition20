@@ -49,6 +49,14 @@
 # --- Keep class names for stack traces ---
 -keepnames class com.example.** { *; }
 
+# --- Firebase, Firestore & Credentials ---
+-keep class com.google.firebase.** { *; }
+-keep class com.google.firestore.** { *; }
+-keep class io.grpc.** { *; }
+-dontwarn io.grpc.**
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+
 # --- Strip verbose logs in Release ---
 -assumenosideeffects class android.util.Log {
     public static *** d(...);

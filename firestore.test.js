@@ -535,3 +535,84 @@ test("3-day free trial: allows one-time 3-day self-activation, blocks OWNER role
   );
 });
 
+test("Device activation request without Google Sign-In: allows strictly validated PENDING create/get, denies self-approval, allows owner approval and later optional email linking", async () => {
+  const devKey = "RQ-DEV1-2222-3333-4444";
+  const devDocId = `device_${devKey}`;
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, {
+    email: OWNER_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: ALICE_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  // Unauthenticated client cannot self-approve a device doc
+  await assertFails(
+    unauthDb.collection("activations").doc(devDocId).set(
+      validPendingPayload(devDocId, `${devDocId.toLowerCase()}@ramadanquiz.local`, {
+        deviceSignatureKey: devKey,
+        status: "APPROVED",
+        approvedRole: "MANAGER",
+        approvedDays: 30,
+      })
+    )
+  );
+
+  // Unauthenticated client cannot spoof mismatched docId vs deviceSignatureKey
+  await assertFails(
+    unauthDb.collection("activations").doc(devDocId).set(
+      validPendingPayload(devDocId, `${devDocId.toLowerCase()}@ramadanquiz.local`, {
+        deviceSignatureKey: "RQ-OTHER-KEY-9999",
+      })
+    )
+  );
+
+  // Valid unauthenticated device activation request succeeds and can be fetched by exact docId
+  await assertSucceeds(
+    unauthDb.collection("activations").doc(devDocId).set(
+      validPendingPayload(devDocId, `${devDocId.toLowerCase()}@ramadanquiz.local`, {
+        deviceSignatureKey: devKey,
+      })
+    )
+  );
+  await assertSucceeds(unauthDb.collection("activations").doc(devDocId).get());
+
+  // Unauthenticated user still cannot list activations collection
+  await assertFails(unauthDb.collection("activations").get());
+
+  // Owner sees and approves the device request
+  await assertSucceeds(ownerDb.collection("activations").get());
+  await assertSucceeds(
+    ownerDb.collection("activations").doc(devDocId).update({
+      approvedRole: "MANAGER",
+      approvedDays: 365,
+      status: "APPROVED",
+      rejectionReason: "",
+      boundDeviceKey: devKey,
+      activatedAt: new Date(Date.now() - 1000),
+      expiresAt: new Date(Date.now() + 365 * 86400000),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Later in Settings, verified Google user can link ONLY their own verified email to the approved device doc
+  await assertSucceeds(
+    aliceDb.collection("activations").doc(devDocId).update({
+      email: ALICE_EMAIL,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Cannot hijack role or days while linking email
+  await assertFails(
+    aliceDb.collection("activations").doc(devDocId).update({
+      email: ALICE_EMAIL,
+      approvedRole: "OWNER",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+});
+
+

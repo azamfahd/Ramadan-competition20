@@ -486,6 +486,17 @@ fun HomeScreen(
                 item {
                     ArchitectureStatusCard()
                 }
+            } else {
+                item {
+                    ParticipantRoleDashboard(
+                        userAccess = userAccess,
+                        onAudienceDisplay = onAudienceDisplay,
+                        onTeamClient = onTeamClient,
+                        onLeaderboard = onLeaderboard,
+                        onCompetitionGuide = onCompetitionGuide,
+                        onSettings = onSettings
+                    )
+                }
             }
         }
     }
@@ -1053,7 +1064,8 @@ private fun ParticipantRoleDashboard(
     onAudienceDisplay: () -> Unit,
     onTeamClient: () -> Unit,
     onLeaderboard: () -> Unit,
-    onCompetitionGuide: () -> Unit
+    onCompetitionGuide: () -> Unit,
+    onSettings: () -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
@@ -1097,6 +1109,15 @@ private fun ParticipantRoleDashboard(
             accent = MaterialTheme.colorScheme.primary,
             onClick = onCompetitionGuide,
             testTag = "role_guide_tile",
+            modifier = Modifier.fillMaxWidth()
+        )
+        DashboardTile(
+            title = "الإعدادات وحساب جوجل",
+            subtitle = "المتابعة الاختيارية عبر حساب جوجل والتحقق من قاعدة البيانات والتحديثات",
+            icon = Icons.Filled.Settings,
+            accent = MaterialTheme.colorScheme.secondary,
+            onClick = onSettings,
+            testTag = "role_settings_tile",
             modifier = Modifier.fillMaxWidth()
         )
     }
