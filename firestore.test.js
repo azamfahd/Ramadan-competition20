@@ -615,4 +615,123 @@ test("Device activation request without Google Sign-In: allows strictly validate
   );
 });
 
+function validBackupMetadataPayload(uid, email, overrides = {}) {
+  const now = new Date(Date.now() - 1000);
+  return {
+    userId: uid,
+    email,
+    competitionName: "المسابقة الرمضانية",
+    organizerName: "عزام",
+    hijriYear: "1447هـ",
+    deviceModel: "Pixel 8",
+    teamsCount: 2,
+    contestantsCount: 14,
+    questionsCount: 120,
+    daysCount: 30,
+    answersCount: 45,
+    sliceCount: 2,
+    schemaVersion: 1,
+    settings: {
+      themeMode: "SYSTEM",
+      isDarkTheme: false,
+      contestantCount: 14,
+      soundEnabled: true,
+      defaultTimerSeconds: 30,
+      competitionName: "المسابقة الرمضانية",
+      organizerName: "عزام",
+      hijriYear: "1447هـ",
+    },
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function validBackupSlicePayload(uid, tableName = "teams", sliceIndex = 0, overrides = {}) {
+  const now = new Date(Date.now() - 1000);
+  return {
+    userId: uid,
+    tableName,
+    sliceIndex,
+    items: [
+      { id: 1, name: "فريق النور", color: "#1B5E20", totalPoints: 25 },
+      { id: 2, name: "فريق الفجر", color: "#0D47A1", totalPoints: 20 },
+    ],
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+test("Cloud backup: strictly isolated per userId, supports create/update/list/delete and rejects cross-user, unauth, and ghost fields", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: ALICE_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: BOB_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  const aliceBackupDoc = aliceDb.collection("users").doc(ALICE_UID).collection("backups").doc("latest");
+  const aliceSliceDoc = aliceBackupDoc.collection("slices").doc("slice_0");
+
+  // Unauthenticated reads/writes denied
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("backups").doc("latest").get());
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("backups").doc("latest").set(
+      validBackupMetadataPayload(ALICE_UID, ALICE_EMAIL)
+    )
+  );
+
+  // Alice creates her backup metadata + slice
+  await assertSucceeds(aliceBackupDoc.set(validBackupMetadataPayload(ALICE_UID, ALICE_EMAIL)));
+  await assertSucceeds(aliceSliceDoc.set(validBackupSlicePayload(ALICE_UID, "teams", 0)));
+
+  // Alice can read & list her own backups and slices
+  await assertSucceeds(aliceBackupDoc.get());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("backups").get());
+  await assertSucceeds(aliceBackupDoc.collection("slices").get());
+
+  // Alice can update her own backup & slice while preserving createdAt
+  await assertSucceeds(
+    aliceBackupDoc.update({
+      questionsCount: 150,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertSucceeds(
+    aliceSliceDoc.update({
+      items: [{ id: 1, name: "فريق النور", color: "#1B5E20", totalPoints: 30 }],
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Bob cannot read, list, create, update, or delete Alice's cloud backup or slices
+  const bobReadingAlice = bobDb.collection("users").doc(ALICE_UID).collection("backups").doc("latest");
+  await assertFails(bobReadingAlice.get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("backups").get());
+  await assertFails(bobReadingAlice.collection("slices").get());
+  await assertFails(bobReadingAlice.collection("slices").doc("slice_0").get());
+  await assertFails(bobReadingAlice.update({ questionsCount: 0, updatedAt: new Date(Date.now() - 100) }));
+  await assertFails(bobReadingAlice.delete());
+
+  // Ghost field and invalid tableName rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("backups").doc("other").set(
+      validBackupMetadataPayload(ALICE_UID, ALICE_EMAIL, { isVerified: true })
+    )
+  );
+  await assertFails(
+    aliceBackupDoc.collection("slices").doc("bad_slice").set(
+      validBackupSlicePayload(ALICE_UID, "unknown_table", 1)
+    )
+  );
+
+  // Alice can delete her own slice
+  await assertSucceeds(aliceSliceDoc.delete());
+});
+
+
 

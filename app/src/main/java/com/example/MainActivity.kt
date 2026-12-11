@@ -229,30 +229,40 @@ private fun AuthAndActivationGate() {
         .collectAsStateWithLifecycle(initialValue = null)
     val localRequestState by localActivationManager.requestStateFlow
         .collectAsStateWithLifecycle(initialValue = LocalActivationRequestState())
-    val deviceObservation by remember(deviceSignatureKey) {
+    var deviceSyncRetryNonce by remember { mutableStateOf(0) }
+    val deviceObservation by remember(deviceSignatureKey, deviceSyncRetryNonce) {
         activationRepository.observeDeviceActivationState(deviceSignatureKey)
     }.collectAsStateWithLifecycle(initialValue = DeviceActivationObservation.Loading)
 
     var lastManualSyncMillis by remember { mutableStateOf(0L) }
     var manualServerActivation by remember { mutableStateOf<UserActivation?>(null) }
 
+    var isSubmittingRequest by remember { mutableStateOf(false) }
+    var isCheckingStatus by remember { mutableStateOf(false) }
+    var authError by remember { mutableStateOf<String?>(null) }
+    var statusInfoMessage by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(deviceObservation) {
-        val synced = deviceObservation as? DeviceActivationObservation.Synced ?: return@LaunchedEffect
-        if (synced.timestampMillis >= lastManualSyncMillis) {
-            manualServerActivation = synced.activation
-            if (synced.activation == null && localRequestState.hasPendingRequest) {
-                localActivationManager.clearRequest()
+        when (val obs = deviceObservation) {
+            is DeviceActivationObservation.Synced -> {
+                if (obs.timestampMillis >= lastManualSyncMillis) {
+                    manualServerActivation = obs.activation
+                    if (obs.activation == null && localRequestState.hasPendingRequest) {
+                        localActivationManager.clearRequest()
+                    }
+                }
             }
+            is DeviceActivationObservation.SyncError -> {
+                if (obs.isFatalConfigOrPermissionError && authError.isNullOrBlank()) {
+                    authError = obs.message
+                }
+            }
+            DeviceActivationObservation.Loading -> Unit
         }
     }
 
     val effectiveDeviceActivation = manualServerActivation
     val isSyncingDeviceStatus = deviceObservation is DeviceActivationObservation.Loading
-
-    var isSubmittingRequest by remember { mutableStateOf(false) }
-    var isCheckingStatus by remember { mutableStateOf(false) }
-    var authError by remember { mutableStateOf<String?>(null) }
-    var statusInfoMessage by remember { mutableStateOf<String?>(null) }
     var submittedTransitionNonce by remember { mutableStateOf(0) }
     var pendingDraft by remember { mutableStateOf<PendingActivationDraft?>(null) }
     var forceShowAuth by rememberSaveable { mutableStateOf(false) }
@@ -435,6 +445,7 @@ private fun AuthAndActivationGate() {
                             val confirmed = submitResult.activation
                             lastManualSyncMillis = System.currentTimeMillis()
                             manualServerActivation = confirmed
+                            deviceSyncRetryNonce++
                             localActivationManager.saveRequest(
                                 draft = draft,
                                 deviceSignatureKey = deviceSignatureKey
@@ -473,6 +484,7 @@ private fun AuthAndActivationGate() {
                         onSuccess = { act ->
                             lastManualSyncMillis = System.currentTimeMillis()
                             manualServerActivation = act
+                            deviceSyncRetryNonce++
                             val now = System.currentTimeMillis()
                             when {
                                 act == null -> {
@@ -589,6 +601,20 @@ private fun AccessGateContent(
             if (isPendingTrial) {
                 LaunchedEffect(activeTrialState?.startedAtMillis) {
                     onTouchTrialClock()
+                }
+            }
+
+            val gateContext = LocalContext.current
+            LaunchedEffect(
+                user.uid,
+                state is AccessGateUiState.Unlocked,
+                deviceApprovedSession != null,
+                activeSession.role
+            ) {
+                val unlockedReal = state is AccessGateUiState.Unlocked || deviceApprovedSession != null
+                if (unlockedReal && activeSession.role.canManageCompetition) {
+                    val container = (gateContext.applicationContext as? RamadanQuizApp)?.container
+                    container?.cloudBackupRepository?.syncIfAutoBackupDue(user)
                 }
             }
 

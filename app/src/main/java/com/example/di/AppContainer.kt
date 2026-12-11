@@ -26,8 +26,9 @@ class AppContainer(context: Context) {
 
     val firestore: FirebaseFirestore by lazy {
         val dbId = runCatching { appContext.getString(R.string.firestore_database_id).trim() }
-            .getOrDefault("(default)")
-        if (dbId.isBlank() || dbId == "(default)") {
+            .getOrDefault("ramadanquizrmdnqz")
+            .ifBlank { "ramadanquizrmdnqz" }
+        if (dbId == "(default)") {
             FirebaseFirestore.getInstance()
         } else {
             FirebaseFirestore.getInstance(dbId)
@@ -42,6 +43,20 @@ class AppContainer(context: Context) {
         ActivationRepository(
             db = firestore,
             deviceInfoProvider = { deviceSignatureInfo }
+        )
+    }
+
+    val localCloudBackupPrefs: com.example.data.preferences.LocalCloudBackupPrefs by lazy {
+        com.example.data.preferences.LocalCloudBackupPrefs(appContext)
+    }
+
+    val cloudBackupRepository: com.example.data.repository.CloudBackupRepository by lazy {
+        com.example.data.repository.CloudBackupRepository(
+            db = firestore,
+            cloudBackupDao = databaseModule.database.cloudBackupDao(),
+            settingsDataStore = dataStoreModule.settingsDataStore,
+            localCloudBackupPrefs = localCloudBackupPrefs,
+            deviceModelProvider = { deviceSignatureInfo.deviceModel }
         )
     }
 

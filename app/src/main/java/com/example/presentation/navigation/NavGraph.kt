@@ -51,6 +51,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.Groups
@@ -295,6 +296,17 @@ fun RamadanQuizNavGraph(
                             },
                             icon = { Icon(Icons.Filled.Settings, null) }
                         )
+                        if (userAccess.role.canManageCompetition) {
+                            NavigationDrawerItem(
+                                label = { Text("النسخ الاحتياطي السحابي") },
+                                selected = currentRoute == Screen.Backup.route,
+                                onClick = {
+                                    scope.launch { drawerState.close() }
+                                    navController.navigate(Screen.Backup.route) { launchSingleTop = true }
+                                },
+                                icon = { Icon(Icons.Filled.CloudDone, null) }
+                            )
+                        }
                         NavigationDrawerItem(
                             label = { Text("دليل المسابقة والشروط") },
                             selected = currentRoute == Screen.CompetitionGuide.route,
@@ -743,7 +755,8 @@ fun RamadanQuizNavGraph(
                             RedirectToHome(navController)
                         } else {
                             BackupScreen(
-                                onBackClick = { navController.popBackStack() }
+                                onBackClick = { navController.popBackStack() },
+                                onBeforeGoogleSignIn = onBeforeSettingsGoogleSignIn
                             )
                         }
                     }

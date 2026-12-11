@@ -154,13 +154,60 @@ class FirestoreRestClient(
         response != null
     }
 
-    suspend fun commitSetDocument(
-        collection: String,
-        docId: String,
+    suspend fun getRawDocument(relativeDocPath: String): Map<String, Any?>? = withContext(Dispatchers.IO) {
+        if (!isConfigured) return@withContext null
+        val encodedPath = encodeRelativePath(relativeDocPath)
+        val token = fetchIdTokenOrNull()
+        val response = executeRequest(
+            method = "GET",
+            urlString = appendApiKey("$baseDocumentsUrl/$encodedPath"),
+            idToken = token,
+            allowNotFound = true
+        ) ?: return@withContext null
+        parseRawDocumentJson(JSONObject(response))?.second
+    }
+
+    suspend fun listRawDocuments(
+        relativeCollectionPath: String,
+        pageSize: Int = 300
+    ): List<Pair<String, Map<String, Any?>>> = withContext(Dispatchers.IO) {
+        if (!isConfigured) throw FirestoreRestException(0, "UNCONFIGURED", "معرف مشروع Firebase غير متوفر.")
+        val encodedPath = encodeRelativePath(relativeCollectionPath)
+        val result = mutableListOf<Pair<String, Map<String, Any?>>>()
+        var pageToken: String? = null
+        val token = fetchIdTokenOrNull()
+
+        do {
+            val base = "$baseDocumentsUrl/$encodedPath?pageSize=$pageSize" +
+                (if (!pageToken.isNullOrBlank()) "&pageToken=${URLEncoder.encode(pageToken, "UTF-8")}" else "")
+            val response = executeRequest(
+                method = "GET",
+                urlString = appendApiKey(base),
+                idToken = token,
+                allowNotFound = true
+            ) ?: break
+
+            val json = JSONObject(response)
+            val docs = json.optJSONArray("documents")
+            if (docs != null) {
+                for (i in 0 until docs.length()) {
+                    val doc = docs.optJSONObject(i) ?: continue
+                    parseRawDocumentJson(doc)?.let { result.add(it) }
+                }
+            }
+            pageToken = json.optString("nextPageToken").takeIf { it.isNotBlank() }
+        } while (pageToken != null)
+
+        result
+    }
+
+    suspend fun commitSetRawDocument(
+        relativeDocPath: String,
         fields: Map<String, Any>,
         requireNotExists: Boolean = false
     ) = withContext(Dispatchers.IO) {
         if (!isConfigured) throw FirestoreRestException(0, "UNCONFIGURED", "معرف مشروع Firebase غير متوفر.")
+        val cleanPath = relativeDocPath.trim('/')
         val token = fetchIdTokenOrNull()
 
         val restFields = JSONObject()
@@ -183,7 +230,7 @@ class FirestoreRestClient(
             put(
                 "update",
                 JSONObject().apply {
-                    put("name", "$documentPathPrefix/$collection/$docId")
+                    put("name", "$documentPathPrefix/$cleanPath")
                     put("fields", restFields)
                 }
             )
@@ -204,12 +251,12 @@ class FirestoreRestClient(
         )
     }
 
-    suspend fun commitUpdateDocument(
-        collection: String,
-        docId: String,
+    suspend fun commitUpdateRawDocument(
+        relativeDocPath: String,
         updates: Map<String, Any>
     ) = withContext(Dispatchers.IO) {
         if (!isConfigured) throw FirestoreRestException(0, "UNCONFIGURED", "معرف مشروع Firebase غير متوفر.")
+        val cleanPath = relativeDocPath.trim('/')
         val token = fetchIdTokenOrNull()
 
         val restFields = JSONObject()
@@ -227,7 +274,6 @@ class FirestoreRestClient(
                     )
                 }
                 isFieldDelete(value) -> {
-                    // Adding a path to updateMask while omitting it from fields deletes it cleanly.
                     maskPaths.put(key)
                 }
                 else -> {
@@ -243,7 +289,7 @@ class FirestoreRestClient(
             put(
                 "update",
                 JSONObject().apply {
-                    put("name", "$documentPathPrefix/$collection/$docId")
+                    put("name", "$documentPathPrefix/$cleanPath")
                     put("fields", restFields)
                 }
             )
@@ -263,17 +309,46 @@ class FirestoreRestClient(
         )
     }
 
-    suspend fun deleteDocument(collection: String, docId: String) = withContext(Dispatchers.IO) {
+    suspend fun deleteRawDocument(relativeDocPath: String) = withContext(Dispatchers.IO) {
         if (!isConfigured) return@withContext
         val token = fetchIdTokenOrNull()
-        val encodedId = URLEncoder.encode(docId, "UTF-8")
+        val encodedPath = encodeRelativePath(relativeDocPath)
         executeRequest(
             method = "DELETE",
-            urlString = appendApiKey("$baseDocumentsUrl/$collection/$encodedId"),
+            urlString = appendApiKey("$baseDocumentsUrl/$encodedPath"),
             idToken = token,
             allowNotFound = true
         )
     }
+
+    suspend fun commitSetDocument(
+        collection: String,
+        docId: String,
+        fields: Map<String, Any>,
+        requireNotExists: Boolean = false
+    ) {
+        commitSetRawDocument("$collection/$docId", fields, requireNotExists)
+    }
+
+    suspend fun commitUpdateDocument(
+        collection: String,
+        docId: String,
+        updates: Map<String, Any>
+    ) {
+        commitUpdateRawDocument("$collection/$docId", updates)
+    }
+
+    suspend fun deleteDocument(collection: String, docId: String) {
+        deleteRawDocument("$collection/$docId")
+    }
+
+    private fun encodeRelativePath(relativePath: String): String =
+        relativePath.trim('/')
+            .split('/')
+            .filter { it.isNotBlank() }
+            .joinToString("/") { segment ->
+                URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
+            }
 
     private suspend fun fetchIdTokenOrNull(): String? {
         return try {
@@ -319,16 +394,19 @@ class FirestoreRestClient(
             }
 
             val code = connection.responseCode
-            if (code == HttpURLConnection.HTTP_NOT_FOUND && allowNotFound) {
-                return null
-            }
-
             if (code in 200..299) {
                 connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             } else {
                 val errBody = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val isMissingDatabase = code == HttpURLConnection.HTTP_NOT_FOUND &&
+                    errBody.contains("database", ignoreCase = true) &&
+                    errBody.contains("does not exist", ignoreCase = true)
+                if (code == HttpURLConnection.HTTP_NOT_FOUND && allowNotFound && !isMissingDatabase) {
+                    return null
+                }
                 val parsed = parseErrorPayload(code, errBody)
-                Log.e("FirestoreRestClient", "HTTP $code [$method $urlString]: $errBody")
+                val safeUrl = urlString.replace(Regex("([?&]key=)[^&]+"), "$1REDACTED")
+                Log.w("FirestoreRestClient", "HTTP $code [$method $safeUrl]: $errBody")
                 throw parsed
             }
         } finally {
@@ -362,20 +440,92 @@ class FirestoreRestClient(
         return value == sentinel || value.javaClass.name.contains("DeleteFieldValue")
     }
 
-    private fun toFirestoreValue(value: Any?): JSONObject? {
+    internal fun toFirestoreValue(value: Any?): JSONObject? {
         return when (value) {
             null -> JSONObject().put("nullValue", JSONObject.NULL)
             is String -> JSONObject().put("stringValue", value)
             is Boolean -> JSONObject().put("booleanValue", value)
-            is Int -> JSONObject().put("integerValue", value.toString())
-            is Long -> JSONObject().put("integerValue", value.toString())
-            is Double -> JSONObject().put("doubleValue", value)
-            is Float -> JSONObject().put("doubleValue", value.toDouble())
+            is Byte, is Short, is Int, is Long -> JSONObject().put("integerValue", (value as Number).toLong().toString())
+            is Double, is Float -> JSONObject().put("doubleValue", (value as Number).toDouble())
             is Date -> JSONObject().put("timestampValue", formatIsoTimestamp(value))
             is Timestamp -> JSONObject().put("timestampValue", formatIsoTimestamp(value.toDate()))
+            is Map<*, *> -> {
+                val mapFields = JSONObject()
+                for ((k, v) in value) {
+                    val key = k as? String ?: continue
+                    toFirestoreValue(v)?.let { mapFields.put(key, it) }
+                }
+                JSONObject().put("mapValue", JSONObject().put("fields", mapFields))
+            }
+            is Iterable<*> -> {
+                val arr = JSONArray()
+                for (item in value) {
+                    toFirestoreValue(item)?.let { arr.put(it) }
+                }
+                JSONObject().put("arrayValue", JSONObject().put("values", arr))
+            }
+            is Array<*> -> {
+                val arr = JSONArray()
+                for (item in value) {
+                    toFirestoreValue(item)?.let { arr.put(it) }
+                }
+                JSONObject().put("arrayValue", JSONObject().put("values", arr))
+            }
             else -> JSONObject().put("stringValue", value.toString())
         }
     }
+
+    internal fun fromFirestoreValue(valueObj: JSONObject): Any? {
+        return when {
+            valueObj.has("nullValue") -> null
+            valueObj.has("stringValue") -> valueObj.optString("stringValue")
+            valueObj.has("booleanValue") -> valueObj.optBoolean("booleanValue")
+            valueObj.has("integerValue") -> valueObj.optString("integerValue").toLongOrNull() ?: 0L
+            valueObj.has("doubleValue") -> valueObj.optDouble("doubleValue")
+            valueObj.has("timestampValue") -> {
+                val ts = valueObj.optString("timestampValue")
+                parseIsoTimestamp(ts)?.let { Timestamp(Date(it)) }
+            }
+            valueObj.has("mapValue") -> {
+                val fieldsObj = valueObj.optJSONObject("mapValue")?.optJSONObject("fields")
+                    ?: return emptyMap<String, Any?>()
+                parseFieldsObject(fieldsObj)
+            }
+            valueObj.has("arrayValue") -> {
+                val arr = valueObj.optJSONObject("arrayValue")?.optJSONArray("values")
+                    ?: return emptyList<Any?>()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val itemObj = arr.optJSONObject(i) ?: continue
+                        add(fromFirestoreValue(itemObj))
+                    }
+                }
+            }
+            else -> null
+        }
+    }
+
+    private fun parseFieldsObject(fields: JSONObject): Map<String, Any?> {
+        val result = linkedMapOf<String, Any?>()
+        val keys = fields.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val valueObj = fields.optJSONObject(key) ?: continue
+            result[key] = fromFirestoreValue(valueObj)
+        }
+        return result
+    }
+
+    private fun parseRawDocumentJson(doc: JSONObject): Pair<String, Map<String, Any?>>? {
+        val fullName = doc.optString("name")
+        val docId = fullName.substringAfterLast('/')
+        if (docId.isBlank()) return null
+        val fields = doc.optJSONObject("fields") ?: JSONObject()
+        return docId to parseFieldsObject(fields)
+    }
+
+    internal fun parseRawDocumentJsonString(docJson: String): Pair<String, Map<String, Any?>>? =
+        parseRawDocumentJson(JSONObject(docJson))
 
     private fun parseDocumentJson(doc: JSONObject): UserActivation? {
         val fullName = doc.optString("name")

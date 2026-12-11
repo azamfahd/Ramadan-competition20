@@ -321,5 +321,133 @@ service cloud.firestore {
 
       allow delete: if isOwner() && isValidId(userId);
     }
+
+    function isValidBackupTableName(name) {
+      return name in [
+        'teams', 'contestants', 'sections', 'axes', 'days', 'questions',
+        'session_answers', 'score_transactions', 'transfers',
+        'order_submissions', 'question_assignments', 'audit_logs'
+      ];
+    }
+
+    function isValidCloudBackupSettings(s) {
+      return s is map &&
+        s.keys().hasAll([
+          'themeMode', 'isDarkTheme', 'contestantCount', 'soundEnabled',
+          'defaultTimerSeconds', 'competitionName', 'organizerName', 'hijriYear'
+        ]) &&
+        s.keys().hasOnly([
+          'themeMode', 'isDarkTheme', 'contestantCount', 'soundEnabled',
+          'defaultTimerSeconds', 'competitionName', 'organizerName', 'hijriYear'
+        ]) &&
+        s.themeMode is string && s.themeMode in ['SYSTEM', 'LIGHT', 'DARK'] &&
+        s.isDarkTheme is bool &&
+        s.contestantCount is int && s.contestantCount >= 2 && s.contestantCount <= 30 &&
+        s.soundEnabled is bool &&
+        s.defaultTimerSeconds is int && s.defaultTimerSeconds >= 5 && s.defaultTimerSeconds <= 600 &&
+        s.competitionName is string && s.competitionName.size() <= 120 &&
+        s.organizerName is string && s.organizerName.size() <= 120 &&
+        s.hijriYear is string && s.hijriYear.size() <= 40;
+    }
+
+    function isValidCloudBackup(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.email is string && data.email.size() <= 150 &&
+        data.competitionName is string && data.competitionName.size() <= 120 &&
+        data.organizerName is string && data.organizerName.size() <= 120 &&
+        data.hijriYear is string && data.hijriYear.size() <= 40 &&
+        data.deviceModel is string && data.deviceModel.size() <= 80 &&
+        data.teamsCount is int && data.teamsCount >= 0 && data.teamsCount <= 1000 &&
+        data.contestantsCount is int && data.contestantsCount >= 0 && data.contestantsCount <= 10000 &&
+        data.questionsCount is int && data.questionsCount >= 0 && data.questionsCount <= 100000 &&
+        data.daysCount is int && data.daysCount >= 0 && data.daysCount <= 365 &&
+        data.answersCount is int && data.answersCount >= 0 && data.answersCount <= 500000 &&
+        data.sliceCount is int && data.sliceCount >= 0 && data.sliceCount <= 5000 &&
+        data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 100 &&
+        isValidCloudBackupSettings(data.settings) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCloudBackupSlice(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.tableName is string && isValidBackupTableName(data.tableName) &&
+        data.sliceIndex is int && data.sliceIndex >= 0 && data.sliceIndex <= 5000 &&
+        data.items is list && data.items.size() <= 200 &&
+        (data.items.size() == 0 || data.items[0] is map) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/backups/{backupId} {
+      allow get: if isSignedIn() && isValidId(userId) && isValidId(backupId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidId(backupId) &&
+        request.auth.uid == userId &&
+        isValidCloudBackup(incoming(), userId) &&
+        incoming().keys().hasAll([
+          'userId', 'email', 'competitionName', 'organizerName', 'hijriYear',
+          'deviceModel', 'teamsCount', 'contestantsCount', 'questionsCount',
+          'daysCount', 'answersCount', 'sliceCount', 'schemaVersion', 'settings',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'email', 'competitionName', 'organizerName', 'hijriYear',
+          'deviceModel', 'teamsCount', 'contestantsCount', 'questionsCount',
+          'daysCount', 'answersCount', 'sliceCount', 'schemaVersion', 'settings',
+          'createdAt', 'updatedAt'
+        ]);
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidId(backupId) &&
+        request.auth.uid == userId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        isValidCloudBackup(incoming(), userId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'competitionName', 'organizerName', 'hijriYear',
+          'deviceModel', 'teamsCount', 'contestantsCount', 'questionsCount',
+          'daysCount', 'answersCount', 'sliceCount', 'schemaVersion', 'settings',
+          'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && isValidId(backupId) && request.auth.uid == userId;
+
+      match /slices/{sliceId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(backupId) && isValidId(sliceId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && isValidId(userId) && isValidId(backupId) && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+          isValidId(userId) &&
+          isValidId(backupId) &&
+          isValidId(sliceId) &&
+          request.auth.uid == userId &&
+          isValidCloudBackupSlice(incoming(), userId) &&
+          incoming().keys().hasAll([
+            'userId', 'tableName', 'sliceIndex', 'items', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'tableName', 'sliceIndex', 'items', 'createdAt', 'updatedAt'
+          ]);
+
+        allow update: if isSignedIn() &&
+          isValidId(userId) &&
+          isValidId(backupId) &&
+          isValidId(sliceId) &&
+          request.auth.uid == userId &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidCloudBackupSlice(incoming(), userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'tableName', 'sliceIndex', 'items', 'updatedAt'
+          ]);
+
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(backupId) && isValidId(sliceId) && request.auth.uid == userId;
+      }
+    }
   }
 }

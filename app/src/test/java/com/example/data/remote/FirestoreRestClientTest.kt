@@ -19,7 +19,7 @@ class FirestoreRestClientTest {
 
     private fun newClient(): FirestoreRestClient = FirestoreRestClient(
         projectId = "ramadan-competition-20",
-        databaseId = "(default)",
+        databaseId = "ramadanquizrmdnqz",
         apiKey = "test-api-key"
     )
 
@@ -28,7 +28,7 @@ class FirestoreRestClientTest {
         val client = newClient()
         val docJson = """
             {
-              "name": "projects/ramadan-competition-20/databases/(default)/documents/activations/device_RQ-1234-5678",
+              "name": "projects/ramadan-competition-20/databases/ramadanquizrmdnqz/documents/activations/device_RQ-1234-5678",
               "fields": {
                 "userId": {"stringValue": "device_RQ-1234-5678"},
                 "displayName": {"stringValue": "أحمد المسابق"},
@@ -104,5 +104,36 @@ class FirestoreRestClientTest {
 
         assertNull(client.parseActivationDocumentJson("{}"))
         assertNull(client.parseActivationDocumentJson("""{"name": "projects/p/databases/(default)/documents/activations/doc1"}"""))
+    }
+
+    @Test
+    fun `toFirestoreValue and fromFirestoreValue round-trip nested maps lists and numbers`() {
+        val client = newClient()
+        val payload = mapOf(
+            "tableName" to "questions",
+            "sliceIndex" to 2,
+            "items" to listOf(
+                mapOf(
+                    "id" to 10,
+                    "text" to "ما هي أول سورة؟",
+                    "options" to listOf("الفاتحة", "البقرة", "العلق"),
+                    "isUsed" to true
+                )
+            )
+        )
+
+        val encoded = client.toFirestoreValue(payload)
+        assertNotNull(encoded)
+        val decoded = client.fromFirestoreValue(encoded!!) as? Map<*, *>
+        assertNotNull(decoded)
+        assertEquals("questions", decoded?.get("tableName"))
+        assertEquals(2L, decoded?.get("sliceIndex"))
+        val items = decoded?.get("items") as? List<*>
+        assertEquals(1, items?.size)
+        val first = items?.firstOrNull() as? Map<*, *>
+        assertEquals(10L, first?.get("id"))
+        assertEquals("ما هي أول سورة؟", first?.get("text"))
+        assertEquals(listOf("الفاتحة", "البقرة", "العلق"), first?.get("options"))
+        assertEquals(true, first?.get("isUsed"))
     }
 }

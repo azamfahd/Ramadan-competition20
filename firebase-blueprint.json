@@ -140,6 +140,152 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserCloudBackup": {
+      "title": "UserCloudBackup",
+      "description": "Cloud backup metadata and app settings snapshot owned by a signed-in Google user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the backup owner."
+        },
+        "email": {
+          "type": "string",
+          "description": "Google account email of the backup owner."
+        },
+        "competitionName": {
+          "type": "string",
+          "description": "Competition title from settings."
+        },
+        "organizerName": {
+          "type": "string",
+          "description": "Organizer name from settings."
+        },
+        "hijriYear": {
+          "type": "string",
+          "description": "Hijri year label from settings."
+        },
+        "deviceModel": {
+          "type": "string",
+          "description": "Device model that uploaded the snapshot."
+        },
+        "teamsCount": {
+          "type": "integer",
+          "description": "Number of teams in the backup."
+        },
+        "contestantsCount": {
+          "type": "integer",
+          "description": "Number of contestants in the backup."
+        },
+        "questionsCount": {
+          "type": "integer",
+          "description": "Number of questions in the backup."
+        },
+        "daysCount": {
+          "type": "integer",
+          "description": "Number of competition days in the backup."
+        },
+        "answersCount": {
+          "type": "integer",
+          "description": "Number of session answers in the backup."
+        },
+        "sliceCount": {
+          "type": "integer",
+          "description": "Total number of table slice documents under /slices."
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "description": "Backup schema version."
+        },
+        "settings": {
+          "type": "object",
+          "description": "Native map of AppSettings fields."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "email",
+        "competitionName",
+        "organizerName",
+        "hijriYear",
+        "deviceModel",
+        "teamsCount",
+        "contestantsCount",
+        "questionsCount",
+        "daysCount",
+        "answersCount",
+        "sliceCount",
+        "schemaVersion",
+        "settings",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserCloudBackupSlice": {
+      "title": "UserCloudBackupSlice",
+      "description": "Batched native Firestore list of entity maps for one table in a user's cloud backup.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the backup owner."
+        },
+        "tableName": {
+          "type": "string",
+          "enum": [
+            "teams",
+            "contestants",
+            "sections",
+            "axes",
+            "days",
+            "questions",
+            "session_answers",
+            "score_transactions",
+            "transfers",
+            "order_submissions",
+            "question_assignments",
+            "audit_logs"
+          ],
+          "description": "Target local database table name."
+        },
+        "sliceIndex": {
+          "type": "integer",
+          "description": "Zero-based slice index within this backup."
+        },
+        "items": {
+          "type": "array",
+          "description": "List of native entity maps for this table slice."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "tableName",
+        "sliceIndex",
+        "items",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -154,6 +300,18 @@
         "$ref": "#/entities/UserActivation"
       },
       "description": "Activation requests, granted roles, and subscription durations per user."
+    },
+    "/users/{userId}/backups/{backupId}": {
+      "schema": {
+        "$ref": "#/entities/UserCloudBackup"
+      },
+      "description": "Per-user cloud backup metadata and settings snapshot."
+    },
+    "/users/{userId}/backups/{backupId}/slices/{sliceId}": {
+      "schema": {
+        "$ref": "#/entities/UserCloudBackupSlice"
+      },
+      "description": "Per-user cloud backup table slices storing native Firestore maps."
     }
   }
 }

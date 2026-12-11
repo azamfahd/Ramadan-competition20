@@ -66,6 +66,11 @@ sealed interface DeviceActivationObservation {
         val activation: UserActivation?,
         val timestampMillis: Long = System.currentTimeMillis()
     ) : DeviceActivationObservation
+    data class SyncError(
+        val message: String,
+        val isFatalConfigOrPermissionError: Boolean,
+        val timestampMillis: Long = System.currentTimeMillis()
+    ) : DeviceActivationObservation
 }
 
 sealed interface AccountVerificationResult {
@@ -91,8 +96,9 @@ class ActivationRepository(
     constructor(context: Context) : this(
         db = run {
             val dbId = runCatching { context.getString(R.string.firestore_database_id).trim() }
-                .getOrDefault("(default)")
-            if (dbId.isBlank() || dbId == "(default)") {
+                .getOrDefault("ramadanquizrmdnqz")
+                .ifBlank { "ramadanquizrmdnqz" }
+            if (dbId == "(default)") {
                 FirebaseFirestore.getInstance()
             } else {
                 FirebaseFirestore.getInstance(dbId)
@@ -108,7 +114,7 @@ class ActivationRepository(
     private val databaseId: String by lazy {
         runCatching {
             db.app.applicationContext.getString(R.string.firestore_database_id).trim()
-        }.getOrDefault("(default)").ifBlank { "(default)" }
+        }.getOrDefault("ramadanquizrmdnqz").ifBlank { "ramadanquizrmdnqz" }
     }
 
     private val restClient: FirestoreRestClient by lazy {
@@ -142,6 +148,26 @@ class ActivationRepository(
             firestoreEx?.code == FirebaseFirestoreException.Code.UNKNOWN
     }
 
+    private fun isPermissionOrConfigError(error: Throwable): Boolean {
+        val restEx = generateSequence(error) { it.cause }
+            .filterIsInstance<FirestoreRestException>()
+            .firstOrNull()
+        if (restEx != null) {
+            return restEx.httpCode == 403 ||
+                restEx.httpCode == 404 ||
+                restEx.httpCode == 401 ||
+                restEx.status.equals("PERMISSION_DENIED", ignoreCase = true) ||
+                restEx.status.equals("NOT_FOUND", ignoreCase = true) ||
+                restEx.status.equals("UNAUTHENTICATED", ignoreCase = true)
+        }
+        val firestoreEx = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        return firestoreEx?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+            firestoreEx?.code == FirebaseFirestoreException.Code.NOT_FOUND ||
+            firestoreEx?.code == FirebaseFirestoreException.Code.UNAUTHENTICATED
+    }
+
     private fun sanitizeDeviceKey(key: String): String =
         key.trim()
             .replace(Regex("[^A-Za-z0-9\\-]"), "")
@@ -173,7 +199,12 @@ class ActivationRepository(
             }
 
     fun observeDeviceActivationState(deviceSignatureKey: String): Flow<DeviceActivationObservation> = channelFlow {
-        val docId = deviceDocumentId(deviceSignatureKey)
+        val cleanKey = sanitizeDeviceKey(deviceSignatureKey)
+        if (cleanKey.length < 8) {
+            send(DeviceActivationObservation.Synced(null))
+            return@channelFlow
+        }
+        val docId = deviceDocumentId(cleanKey)
         var hasEmittedSynced = false
         var latestValue: UserActivation? = null
 
@@ -182,7 +213,7 @@ class ActivationRepository(
         launch {
             activationsCollection.document(docId)
                 .snapshots()
-                .catch { /* Rely on REST poller below when gRPC is unavailable */ }
+                .catch { /* Rely on REST poller below when gRPC is unavailable or rules differ */ }
                 .collect { snap ->
                     val domain = if (snap.exists()) {
                         snap.toObject(
@@ -203,20 +234,37 @@ class ActivationRepository(
 
         launch {
             while (true) {
-                val restResult = runCatching { restClient.getActivation(docId) }
-                restResult.onSuccess { serverAct ->
+                try {
+                    val serverAct = restClient.getActivation(docId)
                     if (!hasEmittedSynced || serverAct != latestValue) {
                         hasEmittedSynced = true
                         latestValue = serverAct
                         send(DeviceActivationObservation.Synced(serverAct))
                     }
+                    val delayMs = when {
+                        latestValue?.status == ActivationStatus.PENDING -> 10_000L
+                        latestValue?.status == ActivationStatus.APPROVED -> 60_000L
+                        else -> 30_000L
+                    }
+                    delay(delayMs)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (err: Exception) {
+                    val isFatal = isPermissionOrConfigError(err)
+                    if (!hasEmittedSynced || isFatal) {
+                        send(
+                            DeviceActivationObservation.SyncError(
+                                message = describeFirestoreFailure(err),
+                                isFatalConfigOrPermissionError = isFatal
+                            )
+                        )
+                    }
+                    if (isFatal) {
+                        // Stop tight polling when Firestore rules deny access or database does not exist.
+                        break
+                    }
+                    delay(30_000L)
                 }
-                val delayMs = when {
-                    latestValue?.status == ActivationStatus.PENDING -> 8_000L
-                    latestValue?.status == ActivationStatus.APPROVED -> 45_000L
-                    else -> 12_000L
-                }
-                delay(delayMs)
             }
         }
     }
@@ -226,7 +274,8 @@ class ActivationRepository(
             .map { obs ->
                 when (obs) {
                     is DeviceActivationObservation.Synced -> obs.activation
-                    DeviceActivationObservation.Loading -> null
+                    DeviceActivationObservation.Loading,
+                    is DeviceActivationObservation.SyncError -> null
                 }
             }
 
@@ -1014,9 +1063,13 @@ class ActivationRepository(
         if (restEx != null) {
             return when {
                 restEx.httpCode == 404 || restEx.status.equals("NOT_FOUND", ignoreCase = true) ->
-                    "قاعدة البيانات ($databaseId) غير موجودة أو غير مفعّلة في المشروع ($projectId).\nالتفاصيل: ${restEx.message}"
+                    "تم الوصول لمشروع ($projectId) لكن قاعدة Cloud Firestore بالمعرّف ($databaseId) غير منشأة بعد داخله (أو تم إنشاؤها باسم مختلف أو كـ Realtime Database).\n" +
+                        "افتح Firebase Console ← Firestore Database ← اضغط Create database واختر المعرّف ($databaseId).\n" +
+                        "التفاصيل: ${restEx.message}"
                 restEx.httpCode == 403 || restEx.status.equals("PERMISSION_DENIED", ignoreCase = true) ->
-                    "تم رفض العملية من قواعد أمان Firestore أو لم يتم تفعيل Cloud Firestore API.\nالتفاصيل: ${restEx.message}"
+                    "تم رفض الوصول إلى قاعدة البيانات ($databaseId) في المشروع ($projectId) من قواعد الأمان (PERMISSION_DENIED).\n" +
+                        "تأكد من نشر محتوى ملف firestore.rules داخل تبويب Rules الخاص بالقاعدة ($databaseId) في Firebase Console.\n" +
+                        "التفاصيل: ${restEx.message}"
                 restEx.httpCode == 401 || restEx.status.equals("UNAUTHENTICATED", ignoreCase = true) ->
                     "جلسة المصادقة غير صالحة. أعد تسجيل الدخول بحساب جوجل."
                 else ->

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -67,6 +68,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
 import com.example.RamadanQuizApp
+import com.example.data.preferences.CloudBackupPrefsState
 import com.example.data.preferences.LocalTrialState
 import com.example.data.repository.AccountVerificationResult
 import com.example.di.appViewModel
@@ -128,6 +130,9 @@ fun SettingsScreen(
     }
     val firebaseUser by remember { Firebase.auth.authStateFlow() }
         .collectAsStateWithLifecycle(initialValue = runCatching { Firebase.auth.currentUser }.getOrNull())
+    val cloudBackupPrefs by remember(appContainer) {
+        appContainer?.localCloudBackupPrefs?.prefsFlow ?: kotlinx.coroutines.flow.flowOf(CloudBackupPrefsState())
+    }.collectAsStateWithLifecycle(initialValue = CloudBackupPrefsState())
 
     val verifyAccountInDatabase: (FirebaseUser) -> Unit = { user ->
         val container = appContainer
@@ -234,6 +239,7 @@ fun SettingsScreen(
                             googleError = googleError,
                             dbVerificationMessage = dbVerificationMessage,
                             dbVerificationVerified = dbVerificationVerified,
+                            cloudBackupPrefs = cloudBackupPrefs,
                             onGoogleSignInClick = {
                                 googleError = null
                                 onBeforeGoogleSignIn()
@@ -248,6 +254,7 @@ fun SettingsScreen(
                             onVerifyWithDatabaseClick = {
                                 firebaseUser?.let { verifyAccountInDatabase(it) }
                             },
+                            onCloudBackupClick = onBackupClick,
                             onGoogleSignOutClick = {
                                 scope.launch {
                                     GoogleAuthHelper.signOut(context)
@@ -551,8 +558,8 @@ fun SettingsScreen(
                                             tint = MaterialTheme.colorScheme.primary
                                         )
                                     },
-                                    headlineContent = { Text("النسخ الاحتياطي والاستعادة") },
-                                    supportingContent = { Text("حفظ نسخة كاملة من قاعدة البيانات أو استعادتها") },
+                                    headlineContent = { Text("النسخ الاحتياطي والاستعادة (السحابة / ملف)") },
+                                    supportingContent = { Text("حفظ أو استعادة قاعدة البيانات في حساب جوجل السحابي أو كملف محلي") },
                                     modifier = Modifier
                                         .clickable(onClick = onBackupClick)
                                         .testTag("settings_backup_item")
@@ -812,8 +819,10 @@ private fun SettingsAccountAccessCard(
     googleError: String?,
     dbVerificationMessage: String?,
     dbVerificationVerified: Boolean?,
+    cloudBackupPrefs: CloudBackupPrefsState,
     onGoogleSignInClick: () -> Unit,
     onVerifyWithDatabaseClick: () -> Unit,
+    onCloudBackupClick: () -> Unit,
     onGoogleSignOutClick: () -> Unit,
     onOwnerAdminClick: () -> Unit,
     onRequestActivationClick: () -> Unit
@@ -1000,6 +1009,43 @@ private fun SettingsAccountAccessCard(
             }
 
             if (isSignedIntoGoogle) {
+                if (userAccess.role.canManageCompetition) {
+                    val syncStatusText = if (cloudBackupPrefs.lastSyncedUid == firebaseUser?.uid &&
+                        cloudBackupPrefs.lastSyncedSummaryLabel.isNotBlank()
+                    ) {
+                        "آخر حفظ سحابي: ${cloudBackupPrefs.lastSyncedSummaryLabel}"
+                    } else {
+                        "احفظ بيانات المسابقة في حسابك أو استعدها بعد حذف التطبيق أو من جهاز آخر"
+                    }
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = syncStatusText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Button(
+                                onClick = onCloudBackupClick,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("settings_account_cloud_backup_button")
+                            ) {
+                                Icon(Icons.Filled.CloudDone, contentDescription = null)
+                                Spacer(modifier = Modifier.widthIn(min = 8.dp))
+                                Text("النسخ الاحتياطي والاستعادة عبر حساب جوجل")
+                            }
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

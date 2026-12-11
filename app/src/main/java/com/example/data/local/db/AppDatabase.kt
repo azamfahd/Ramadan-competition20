@@ -5,6 +5,7 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import com.example.data.local.dao.AuditLogDao
 import com.example.data.local.dao.AxisDao
+import com.example.data.local.dao.CloudBackupDao
 import com.example.data.local.dao.ContestantDao
 import com.example.data.local.dao.DayDao
 import com.example.data.local.dao.OrderSubmissionDao
@@ -60,4 +61,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun orderSubmissionDao(): OrderSubmissionDao
     abstract fun questionAssignmentDao(): QuestionAssignmentDao
     abstract fun auditLogDao(): AuditLogDao
+    abstract fun cloudBackupDao(): CloudBackupDao
 }
