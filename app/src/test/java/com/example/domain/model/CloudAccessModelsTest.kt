@@ -76,19 +76,24 @@ class CloudAccessModelsTest {
     fun `access role permissions reflect manager team leader contestant and owner boundaries`() {
         assertTrue(AccessRole.OWNER.canOperateOwnerConsole)
         assertTrue(AccessRole.OWNER.canManageCompetition)
-        assertTrue(AccessRole.OWNER.canJoinTeamLan)
+        assertTrue(AccessRole.OWNER.canOperateLiveSession)
 
         assertFalse(AccessRole.MANAGER.canOperateOwnerConsole)
         assertTrue(AccessRole.MANAGER.canManageCompetition)
-        assertTrue(AccessRole.MANAGER.canJoinTeamLan)
+        assertTrue(AccessRole.MANAGER.canOperateLiveSession)
+
+        assertFalse(AccessRole.COMMITTEE_MEMBER.canOperateOwnerConsole)
+        assertFalse(AccessRole.COMMITTEE_MEMBER.canManageCompetition)
+        assertTrue(AccessRole.COMMITTEE_MEMBER.canOperateLiveSession)
 
         assertFalse(AccessRole.TEAM_LEADER.canOperateOwnerConsole)
         assertFalse(AccessRole.TEAM_LEADER.canManageCompetition)
-        assertTrue(AccessRole.TEAM_LEADER.canJoinTeamLan)
+        assertFalse(AccessRole.TEAM_LEADER.canOperateLiveSession)
+        assertTrue(AccessRole.TEAM_LEADER.canViewAudienceDisplay)
 
         assertFalse(AccessRole.CONTESTANT.canOperateOwnerConsole)
         assertFalse(AccessRole.CONTESTANT.canManageCompetition)
-        assertFalse(AccessRole.CONTESTANT.canJoinTeamLan)
+        assertFalse(AccessRole.CONTESTANT.canOperateLiveSession)
         assertTrue(AccessRole.CONTESTANT.canViewAudienceDisplay)
     }
 
