@@ -480,7 +480,7 @@ fun RamadanQuizNavGraph(
                                     if (userAccess.role.canManageCompetition) navController.navigate(Screen.LanHub.route)
                                 },
                                 onTeamClient = {
-                                    if (userAccess.role.canJoinTeamLan) navController.navigate(Screen.TeamClient.route)
+                                    if (userAccess.role.canManageCompetition) navController.navigate(Screen.TeamClient.route)
                                 },
                                 onOwnerAdmin = {
                                     if (userAccess.role.canOperateOwnerConsole) navController.navigate(Screen.OwnerAdmin.route)
@@ -791,7 +791,7 @@ fun RamadanQuizNavGraph(
                     }
 
                     composable(Screen.TeamClient.route) {
-                        if (!userAccess.role.canJoinTeamLan) {
+                        if (!userAccess.role.canManageCompetition) {
                             RedirectToHome(navController)
                         } else {
                             TeamClientScreen(

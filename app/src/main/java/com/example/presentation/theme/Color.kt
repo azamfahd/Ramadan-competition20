@@ -39,3 +39,8 @@ val DarkOutline = Color(0xFF2D473E)
 val SuccessGreen = Color(0xFF1B8A5A)
 val ErrorCrimson = Color(0xFFC62828)
 val WarningAmber = Color(0xFFD97706)
+
+// Numbered Quick-Start Shortcut Accents
+val StepBlue = Color(0xFF1565C0)
+val StepPlum = Color(0xFF6A1B9A)
+val StepGreenBright = Color(0xFF22A06B)

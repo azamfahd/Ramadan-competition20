@@ -449,5 +449,342 @@ service cloud.firestore {
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(backupId) && isValidId(sliceId) && request.auth.uid == userId;
       }
     }
+
+    function isValidRoomId(roomId) {
+      return roomId is string && roomId.size() >= 6 && roomId.size() <= 40 && roomId.matches('^RQ-[A-Z0-9\\-]+$');
+    }
+
+    function isActivationApprovedManager(uid) {
+      return exists(/databases/$(database)/documents/activations/$(uid)) &&
+        get(/databases/$(database)/documents/activations/$(uid)).data.status == 'APPROVED' &&
+        get(/databases/$(database)/documents/activations/$(uid)).data.approvedRole in ['MANAGER', 'OWNER'] &&
+        (
+          !('expiresAt' in get(/databases/$(database)/documents/activations/$(uid)).data) ||
+          get(/databases/$(database)/documents/activations/$(uid)).data.expiresAt > request.time
+        );
+    }
+
+    function isApprovedDeviceManager(managerUid) {
+      return isDeviceRequestId(managerUid) &&
+        isActivationApprovedManager(managerUid);
+    }
+
+    function isApprovedManagerByUid(managerUid) {
+      return isSignedIn() &&
+        managerUid is string &&
+        managerUid == request.auth.uid &&
+        isActivationApprovedManager(managerUid);
+    }
+
+    function isRoomManagerByUid(managerUid) {
+      return isSignedIn() && managerUid is string && managerUid == request.auth.uid;
+    }
+
+    function isRoomManager(roomId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/competition_rooms/$(roomId)) &&
+        isApprovedManagerByUid(get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.managerUid);
+    }
+
+    function isValidRoomStatus(st) {
+      return st in ['ACTIVE', 'SUSPENDED', 'ENDED'];
+    }
+
+    function isValidCompetitionRoom(data, roomId) {
+      return data.roomId is string && data.roomId == roomId &&
+        data.managerUid is string && data.managerUid.size() >= 1 && data.managerUid.size() <= 128 &&
+        data.managerName is string && data.managerName.size() >= 1 && data.managerName.size() <= 80 &&
+        data.competitionName is string && data.competitionName.size() >= 1 && data.competitionName.size() <= 120 &&
+        (!('organizerName' in data) || (data.organizerName is string && data.organizerName.size() <= 120)) &&
+        data.broadcastToken is string && data.broadcastToken.size() >= 8 && data.broadcastToken.size() <= 80 &&
+        data.cloudBroadcastUrl is string && data.cloudBroadcastUrl.size() >= 6 && data.cloudBroadcastUrl.size() <= 300 &&
+        (!('lanBroadcastUrl' in data) || (data.lanBroadcastUrl is string && data.lanBroadcastUrl.size() <= 200)) &&
+        data.isLive is bool &&
+        data.status is string && isValidRoomStatus(data.status) &&
+        (!('suspensionReason' in data) || (data.suspensionReason is string && data.suspensionReason.size() <= 300)) &&
+        data.allowCommitteeJoin is bool &&
+        data.committeeCount is int && data.committeeCount >= 0 && data.committeeCount <= 100 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLiveBroadcastState(data, roomId) {
+      return data.roomId is string && data.roomId == roomId &&
+        data.managerUid is string && data.managerUid.size() >= 1 && data.managerUid.size() <= 128 &&
+        data.competitionName is string && data.competitionName.size() <= 120 &&
+        (!('organizerName' in data) || (data.organizerName is string && data.organizerName.size() <= 120)) &&
+        data.isLive is bool &&
+        data.dayId is int && data.dayId >= 1 && data.dayId <= 365 &&
+        data.sectionNumber is int && data.sectionNumber >= 1 && data.sectionNumber <= 9 &&
+        data.sectionName is string && data.sectionName.size() <= 100 &&
+        (!('questionText' in data) || (data.questionText is string && data.questionText.size() <= 1000)) &&
+        (!('questionType' in data) || (data.questionType is string && data.questionType.size() <= 40)) &&
+        (!('options' in data) || (data.options is list && data.options.size() <= 8)) &&
+        (!('requiredLetter' in data) || (data.requiredLetter is string && data.requiredLetter.size() <= 20)) &&
+        (!('surahHint' in data) || (data.surahHint is string && data.surahHint.size() <= 100)) &&
+        data.showAnswer is bool &&
+        (!('revealedAnswer' in data) || (data.revealedAnswer is string && data.revealedAnswer.size() <= 500)) &&
+        (data.showAnswer == true || !('revealedAnswer' in data) || data.revealedAnswer == '') &&
+        data.timerSecondsLeft is int && data.timerSecondsLeft >= 0 && data.timerSecondsLeft <= 600 &&
+        data.timerRunning is bool &&
+        (!('activeTeamName' in data) || (data.activeTeamName is string && data.activeTeamName.size() <= 80)) &&
+        (!('buzzerWinnerName' in data) || (data.buzzerWinnerName is string && data.buzzerWinnerName.size() <= 80)) &&
+        data.teams is list && data.teams.size() <= 10 &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCommitteePermissions(p) {
+      return p is map &&
+        p.keys().hasAll([
+          'canManageSession', 'canSwitchQuestions', 'canControlTimer', 'canRecordScores', 'canRevealAnswer'
+        ]) &&
+        p.keys().hasOnly([
+          'canManageSession', 'canSwitchQuestions', 'canControlTimer', 'canRecordScores', 'canRevealAnswer'
+        ]) &&
+        p.canManageSession is bool &&
+        p.canSwitchQuestions is bool &&
+        p.canControlTimer is bool &&
+        p.canRecordScores is bool &&
+        p.canRevealAnswer is bool;
+    }
+
+    function isValidCommitteeMember(data, roomId, memberId) {
+      return data.memberId is string && data.memberId == memberId &&
+        data.roomId is string && data.roomId == roomId &&
+        data.managerUid is string && data.managerUid.size() >= 1 && data.managerUid.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.normalizedName is string && data.normalizedName.size() >= 1 && data.normalizedName.size() <= 80 &&
+        data.pinSalt is string && data.pinSalt.size() >= 8 && data.pinSalt.size() <= 64 &&
+        data.pinHash is string && data.pinHash.size() == 64 && data.pinHash.matches('^[a-fA-F0-9]{64}$') &&
+        data.isActive is bool &&
+        isValidCommitteePermissions(data.permissions) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCommitteeActionType(t) {
+      return t in [
+        'SCORE_ADJUST', 'NEXT_QUESTION', 'PREV_QUESTION',
+        'TIMER_START', 'TIMER_PAUSE', 'TIMER_RESET',
+        'REVEAL_ANSWER', 'HIDE_ANSWER', 'SWITCH_TEAM'
+      ];
+    }
+
+    function isValidCommitteeAction(data, roomId, actionId) {
+      return data.actionId is string && data.actionId == actionId &&
+        data.roomId is string && data.roomId == roomId &&
+        data.memberId is string && isValidId(data.memberId) &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 80 &&
+        data.pinProof is string && data.pinProof.size() == 64 && data.pinProof.matches('^[a-fA-F0-9]{64}$') &&
+        data.type is string && isValidCommitteeActionType(data.type) &&
+        (!('targetTeamName' in data) || (data.targetTeamName is string && data.targetTeamName.size() <= 80)) &&
+        (!('pointsDelta' in data) || (data.pointsDelta is int && data.pointsDelta >= -500 && data.pointsDelta <= 500)) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+        data.status is string && data.status in ['PENDING', 'APPLIED', 'REJECTED'] &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /competition_rooms/{roomId} {
+      // Allow direct lookup by unguessable roomId so viewers & committee can verify link/status without listing rooms.
+      allow get: if isValidRoomId(roomId);
+      allow list: if isOwner() || (isSignedIn() && resource.data.managerUid == request.auth.uid);
+
+      allow create: if isValidRoomId(roomId) &&
+        isValidCompetitionRoom(incoming(), roomId) &&
+        incoming().keys().hasAll([
+          'roomId', 'managerUid', 'managerName', 'competitionName',
+          'broadcastToken', 'cloudBroadcastUrl', 'isLive', 'status',
+          'allowCommitteeJoin', 'committeeCount', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'roomId', 'managerUid', 'managerName', 'competitionName', 'organizerName',
+          'broadcastToken', 'cloudBroadcastUrl', 'lanBroadcastUrl', 'isLive', 'status',
+          'suspensionReason', 'allowCommitteeJoin', 'committeeCount', 'createdAt', 'updatedAt'
+        ]) && (
+          isOwner() ||
+          (isApprovedManagerByUid(incoming().managerUid) && incoming().status == 'ACTIVE') ||
+          (isApprovedDeviceManager(incoming().managerUid) && incoming().status == 'ACTIVE')
+        );
+
+      allow update: if isValidRoomId(roomId) &&
+        isValidCompetitionRoom(incoming(), roomId) &&
+        incoming().roomId == existing().roomId &&
+        incoming().managerUid == existing().managerUid &&
+        incoming().createdAt == existing().createdAt && (
+          (
+            isOwner() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'isLive', 'status', 'suspensionReason', 'allowCommitteeJoin',
+              'broadcastToken', 'cloudBroadcastUrl', 'committeeCount', 'updatedAt'
+            ])
+          ) ||
+          (
+            isApprovedManagerByUid(existing().managerUid) &&
+            existing().status != 'SUSPENDED' &&
+            incoming().status != 'SUSPENDED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'managerName', 'competitionName', 'organizerName', 'broadcastToken',
+              'cloudBroadcastUrl', 'lanBroadcastUrl', 'isLive', 'status',
+              'allowCommitteeJoin', 'committeeCount', 'updatedAt'
+            ])
+          ) ||
+          (
+            isApprovedDeviceManager(existing().managerUid) &&
+            existing().status != 'SUSPENDED' &&
+            incoming().status != 'SUSPENDED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'managerName', 'competitionName', 'organizerName', 'lanBroadcastUrl',
+              'isLive', 'status', 'allowCommitteeJoin', 'committeeCount', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidRoomId(roomId) && (
+        isOwner() ||
+        (isApprovedManagerByUid(existing().managerUid) && existing().status != 'SUSPENDED')
+      );
+
+      match /live_state/{stateId} {
+        allow get: if isValidRoomId(roomId) && stateId == 'current';
+        allow list: if isOwner() || isRoomManager(roomId);
+
+        allow create, update: if isValidRoomId(roomId) && stateId == 'current' &&
+          isValidLiveBroadcastState(incoming(), roomId) &&
+          incoming().keys().hasAll([
+            'roomId', 'managerUid', 'competitionName', 'isLive',
+            'dayId', 'sectionNumber', 'sectionName', 'showAnswer',
+            'timerSecondsLeft', 'timerRunning', 'teams', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'roomId', 'managerUid', 'competitionName', 'organizerName', 'isLive',
+            'dayId', 'sectionNumber', 'sectionName', 'questionText', 'questionType',
+            'options', 'requiredLetter', 'surahHint', 'showAnswer', 'revealedAnswer',
+            'timerSecondsLeft', 'timerRunning', 'activeTeamName', 'buzzerWinnerName',
+            'teams', 'updatedAt'
+          ]) && (
+            isOwner() ||
+            (
+              isRoomManager(roomId) &&
+              get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.status != 'SUSPENDED'
+            ) ||
+            (
+              exists(/databases/$(database)/documents/competition_rooms/$(roomId)) &&
+              isApprovedDeviceManager(get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.managerUid) &&
+              incoming().managerUid == get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.managerUid &&
+              get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.status != 'SUSPENDED'
+            )
+          );
+
+        allow delete: if isValidRoomId(roomId) && (isOwner() || isRoomManager(roomId));
+      }
+
+      match /committee_members/{memberId} {
+        // Direct lookup only by deterministic memberId derived from (roomId + normalizedName)
+        // so clients cannot enumerate member names; PIN is stored strictly as salted SHA-256 hash.
+        allow get: if isValidRoomId(roomId) && isValidId(memberId);
+        allow list: if isOwner() ||
+          isRoomManager(roomId) ||
+          (
+            exists(/databases/$(database)/documents/competition_rooms/$(roomId)) &&
+            isApprovedDeviceManager(get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.managerUid)
+          );
+
+        allow create, update: if isValidRoomId(roomId) && isValidId(memberId) &&
+          isValidCommitteeMember(incoming(), roomId, memberId) &&
+          incoming().keys().hasAll([
+            'memberId', 'roomId', 'managerUid', 'displayName', 'normalizedName',
+            'pinSalt', 'pinHash', 'isActive', 'permissions', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'memberId', 'roomId', 'managerUid', 'displayName', 'normalizedName',
+            'pinSalt', 'pinHash', 'isActive', 'permissions', 'createdAt', 'updatedAt'
+          ]) && (
+            isOwner() ||
+            (
+              isRoomManager(roomId) &&
+              get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.status != 'SUSPENDED'
+            ) ||
+            (
+              exists(/databases/$(database)/documents/competition_rooms/$(roomId)) &&
+              isApprovedDeviceManager(get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.managerUid) &&
+              incoming().managerUid == get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.managerUid &&
+              get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.status != 'SUSPENDED'
+            )
+          );
+
+        allow delete: if isValidRoomId(roomId) && isValidId(memberId) && (
+          isOwner() ||
+          (
+            isRoomManager(roomId) &&
+            get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.status != 'SUSPENDED'
+          ) ||
+          (
+            exists(/databases/$(database)/documents/competition_rooms/$(roomId)) &&
+            isApprovedDeviceManager(get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.managerUid) &&
+            get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.status != 'SUSPENDED'
+          )
+        );
+      }
+
+      match /committee_actions/{actionId} {
+        allow get, list: if isValidRoomId(roomId) && (
+          isOwner() ||
+          isRoomManager(roomId) ||
+          (
+            exists(/databases/$(database)/documents/competition_rooms/$(roomId)) &&
+            isApprovedDeviceManager(get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.managerUid)
+          )
+        );
+
+        allow create: if isValidRoomId(roomId) && isValidId(actionId) &&
+          isValidCommitteeAction(incoming(), roomId, actionId) &&
+          incoming().status == 'PENDING' &&
+          incoming().keys().hasAll([
+            'actionId', 'roomId', 'memberId', 'memberName',
+            'pinProof', 'type', 'status', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'actionId', 'roomId', 'memberId', 'memberName',
+            'pinProof', 'type', 'targetTeamName', 'pointsDelta',
+            'note', 'status', 'createdAt', 'updatedAt'
+          ]) &&
+          exists(/databases/$(database)/documents/competition_rooms/$(roomId)) &&
+          get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.status == 'ACTIVE' &&
+          get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.allowCommitteeJoin == true &&
+          exists(/databases/$(database)/documents/competition_rooms/$(roomId)/committee_members/$(incoming().memberId)) &&
+          get(/databases/$(database)/documents/competition_rooms/$(roomId)/committee_members/$(incoming().memberId)).data.isActive == true &&
+          incoming().memberName == get(/databases/$(database)/documents/competition_rooms/$(roomId)/committee_members/$(incoming().memberId)).data.displayName &&
+          incoming().pinProof == get(/databases/$(database)/documents/competition_rooms/$(roomId)/committee_members/$(incoming().memberId)).data.pinHash;
+
+        allow update: if isValidRoomId(roomId) && isValidId(actionId) &&
+          incoming().actionId == existing().actionId &&
+          incoming().roomId == existing().roomId &&
+          incoming().memberId == existing().memberId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().status in ['APPLIED', 'REJECTED'] &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time && (
+            isOwner() ||
+            (
+              isRoomManager(roomId) &&
+              get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.status != 'SUSPENDED'
+            ) ||
+            (
+              exists(/databases/$(database)/documents/competition_rooms/$(roomId)) &&
+              isApprovedDeviceManager(get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.managerUid) &&
+              get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.status != 'SUSPENDED'
+            )
+          );
+
+        allow delete: if isValidRoomId(roomId) && isValidId(actionId) && (
+          isOwner() ||
+          (
+            isRoomManager(roomId) &&
+            get(/databases/$(database)/documents/competition_rooms/$(roomId)).data.status != 'SUSPENDED'
+          )
+        );
+      }
+    }
   }
 }

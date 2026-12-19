@@ -78,7 +78,19 @@ import com.example.presentation.screens.auth.AccessGateUiState
 import com.example.presentation.screens.auth.AccessGateViewModel
 import com.example.presentation.screens.auth.ActivationScreen
 import com.example.presentation.screens.auth.AuthScreen
+import com.example.data.repository.CommitteeJoinResult
+import com.example.domain.model.BroadcastLinkParser
+import com.example.domain.model.CommitteeActionStatus
+import com.example.domain.model.CommitteeActionType
+import com.example.domain.model.CommitteeSessionInfo
+import com.example.domain.model.ParsedBroadcastLink
+import com.example.domain.model.RoomSecurityCrypto
+import com.example.domain.model.RoomStatus
+import com.example.domain.model.TeamLeaderSessionInfo
+import com.example.presentation.screens.display.CommitteeControlScreen
 import com.example.presentation.screens.display.ExternalAudiencePresentation
+import com.example.presentation.screens.display.TeamLeaderLiveScreen
+import com.example.presentation.screens.display.ViewerLiveScreen
 import com.example.presentation.theme.RamadanQuizTheme
 import com.example.updates.InAppUpdateHost
 import com.example.updates.ReleaseUpdateMonitor
@@ -86,7 +98,9 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val notificationPermissionLauncher =
@@ -114,6 +128,9 @@ class MainActivity : ComponentActivity() {
         val container = (application as RamadanQuizApp).container
         val settingsRepo = container.repositories.settingsRepository
         val audienceHolder = container.audienceDisplayHolder
+        val initialDeepLinkUrl = intent?.dataString?.takeIf {
+            BroadcastLinkParser.parse(it) !is ParsedBroadcastLink.Invalid
+        }
 
         setContent {
             val settings by settingsRepo.observeSettings()
@@ -141,7 +158,7 @@ class MainActivity : ComponentActivity() {
                         color = MaterialTheme.colorScheme.background
                     ) {
                         InAppUpdateHost {
-                            AuthAndActivationGate()
+                            AuthAndActivationGate(initialDeepLinkUrl = initialDeepLinkUrl)
                         }
                     }
                 }
@@ -211,8 +228,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(kotlinx.coroutines.FlowPreview::class)
 @Composable
-private fun AuthAndActivationGate() {
+private fun AuthAndActivationGate(initialDeepLinkUrl: String? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val appContainer = remember(context) {
@@ -221,10 +239,196 @@ private fun AuthAndActivationGate() {
     val localTrialManager = appContainer.localTrialManager
     val localActivationManager = appContainer.localActivationManager
     val activationRepository = appContainer.activationRepository
+    val roomRepository = appContainer.competitionRoomRepository
+    val roomPrefs = appContainer.localBroadcastRoomPrefs
     val deviceSignatureKey = appContainer.deviceSignatureInfo.deviceSignatureKey
+
+    val roomPrefsState by roomPrefs.stateFlow
+        .collectAsStateWithLifecycle(initialValue = com.example.data.preferences.LocalBroadcastRoomState())
+
+    var activeViewerUrl by rememberSaveable { mutableStateOf(initialDeepLinkUrl) }
+    var activeCommitteeSession by remember { mutableStateOf<CommitteeSessionInfo?>(null) }
+    var activeTeamLeaderSession by remember { mutableStateOf<TeamLeaderSessionInfo?>(null) }
+    var isJoiningCommittee by remember { mutableStateOf(false) }
+    var committeeError by remember { mutableStateOf<String?>(null) }
+    var isJoiningTeamLeader by remember { mutableStateOf(false) }
+    var teamLeaderError by remember { mutableStateOf<String?>(null) }
 
     val currentUser by Firebase.auth.authStateFlow()
         .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+
+    var committeeFailedAttempts by remember { mutableStateOf<Map<String, Pair<Int, Long>>>(emptyMap()) }
+    var teamLeaderFailedAttempts by remember { mutableStateOf<Map<String, Pair<Int, Long>>>(emptyMap()) }
+
+    val latestMembers by androidx.compose.runtime.rememberUpdatedState(roomPrefsState.cachedCommitteeMembers)
+    val latestRoomId by androidx.compose.runtime.rememberUpdatedState(roomPrefsState.activeRoomId)
+    val isManagerModeActive = activeViewerUrl.isNullOrBlank() &&
+        activeCommitteeSession == null &&
+        activeTeamLeaderSession == null
+
+    // Keep local LAN server synced with persisted room metadata, committee members, and Team Leader accounts
+    LaunchedEffect(
+        roomPrefsState.activeRoomId,
+        roomPrefsState.broadcastToken,
+        roomPrefsState.cachedCommitteeMembers,
+        roomPrefsState.cachedTeamLeaders
+    ) {
+        appContainer.lanSessionManager.syncRoomConfig(
+            roomId = roomPrefsState.activeRoomId,
+            broadcastToken = roomPrefsState.broadcastToken,
+            members = roomPrefsState.cachedCommitteeMembers
+        )
+        appContainer.lanSessionManager.syncTeamLeaders(roomPrefsState.cachedTeamLeaders)
+    }
+
+    // Globally observe active cloud room & optional committee members so live status stays accurate across all screens
+    LaunchedEffect(roomPrefsState.activeRoomId, isManagerModeActive) {
+        val activeRoomId = roomPrefsState.activeRoomId
+        if (!isManagerModeActive || activeRoomId.isBlank()) return@LaunchedEffect
+        launch {
+            roomRepository.observeRoom(activeRoomId)
+                .catch { emit(null) }
+                .collect { room ->
+                    if (room != null) {
+                        val isRoomSuspended = room.status == RoomStatus.SUSPENDED
+                        roomPrefs.saveRoom(
+                            roomId = room.roomId,
+                            token = room.broadcastToken,
+                            cloudUrl = room.cloudBroadcastUrl,
+                            isLive = if (isRoomSuspended) false else room.isLive,
+                            allowCommitteeJoin = if (isRoomSuspended) false else room.allowCommitteeJoin
+                        )
+                        appContainer.lanSessionManager.setRoomSuspensionLock(
+                            locked = isRoomSuspended,
+                            reason = room.suspensionReason
+                        )
+                        if (!isRoomSuspended) {
+                            appContainer.lanSessionManager.setBroadcastLive(room.isLive)
+                        }
+                    }
+                }
+        }
+        launch {
+            roomRepository.observeCommitteeMembers(activeRoomId)
+                .catch { emit(latestMembers) }
+                .collect { list ->
+                    roomPrefs.saveCachedCommitteeMembers(list)
+                }
+        }
+    }
+
+    // Globally process & strictly authorize incoming committee actions from BOTH Cloud (Firestore) and Local LAN
+    LaunchedEffect(roomPrefsState.activeRoomId, isManagerModeActive) {
+        if (!isManagerModeActive) return@LaunchedEffect
+        val activeRoomId = roomPrefsState.activeRoomId
+        val processAction: suspend (com.example.domain.model.CommitteeAction, Boolean) -> Unit = { action, isFromCloud ->
+            val currentRoomId = latestRoomId
+            val member = latestMembers.firstOrNull { it.memberId == action.memberId }
+            val isAuthorized = member != null &&
+                member.isActive &&
+                member.pinHash.equals(action.pinProof, ignoreCase = true) &&
+                member.permissions.allows(action.type)
+
+            if (!isAuthorized) {
+                if (isFromCloud && currentRoomId.isNotBlank()) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            roomRepository.updateActionStatus(currentRoomId, action.actionId, CommitteeActionStatus.REJECTED)
+                        }
+                    }
+                }
+            } else {
+                // Immediate display-holder updates so broadcast reacts instantaneously even outside SessionWizardScreen
+                when (action.type) {
+                    CommitteeActionType.REVEAL_ANSWER -> {
+                        appContainer.audienceDisplayHolder.update { it.copy(showAnswer = true) }
+                    }
+                    CommitteeActionType.HIDE_ANSWER -> {
+                        appContainer.audienceDisplayHolder.update { it.copy(showAnswer = false) }
+                    }
+                    CommitteeActionType.TIMER_START -> {
+                        appContainer.audienceDisplayHolder.update { it.copy(timerRunning = true) }
+                    }
+                    CommitteeActionType.TIMER_PAUSE -> {
+                        appContainer.audienceDisplayHolder.update { it.copy(timerRunning = false) }
+                    }
+                    else -> Unit
+                }
+                // Forward verified action into SessionWizardScreen (scores, next/prev question, timer reset, team switch)
+                appContainer.committeeActionBus.tryEmit(action)
+                if (isFromCloud && activeRoomId.isNotBlank()) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            roomRepository.updateActionStatus(activeRoomId, action.actionId, CommitteeActionStatus.APPLIED)
+                        }
+                    }
+                }
+            }
+        }
+
+        launch {
+            appContainer.lanSessionManager.incomingCommitteeActions.collect { action ->
+                processAction(action, false)
+            }
+        }
+        if (activeRoomId.isNotBlank()) {
+            launch {
+                roomRepository.observePendingActions(activeRoomId)
+                    .catch { emit(emptyList()) }
+                    .collect { actions ->
+                        for (action in actions) {
+                            processAction(action, true)
+                        }
+                    }
+            }
+        }
+    }
+
+    // Smart instant cloud publisher: conflates rapid updates and publishes on Dispatchers.IO
+    // so slow networks never stall the UI or pile up stale frames.
+    val effectiveManagerUid = currentUser?.uid
+        ?: "device_$deviceSignatureKey".takeIf { deviceSignatureKey.isNotBlank() }
+        ?: ""
+    LaunchedEffect(roomPrefsState.activeRoomId, roomPrefsState.isCloudLive, effectiveManagerUid, isManagerModeActive) {
+        if (isManagerModeActive && roomPrefsState.activeRoomId.isNotBlank() && roomPrefsState.isCloudLive && effectiveManagerUid.isNotBlank()) {
+            var lastMeaningfulKey = ""
+            var lastPublishMs = 0L
+            appContainer.audienceDisplayHolder.snapshot
+                .collect { snap ->
+                    val buzzerName = appContainer.lanSessionManager.status.value.buzzerWinner?.teamName
+                    val meaningfulKey = buildString {
+                        append(snap.dayId).append('|')
+                        append(snap.sectionNumber).append('|')
+                        append(snap.questionText.orEmpty()).append('|')
+                        append(snap.options.joinToString(",")).append('|')
+                        append(snap.showAnswer).append('|')
+                        append(if (snap.showAnswer) snap.revealedAnswer.orEmpty() else "").append('|')
+                        append(snap.timerRunning).append('|')
+                        append(snap.activeTeamName.orEmpty()).append('|')
+                        append(buzzerName.orEmpty()).append('|')
+                        append(snap.teams.joinToString(",") { "${it.id}:${it.name}:${it.totalPoints}" })
+                    }
+                    val nowMs = System.currentTimeMillis()
+                    val isUrgent = meaningfulKey != lastMeaningfulKey || snap.timerSecondsLeft <= 5
+                    if (isUrgent || (nowMs - lastPublishMs) >= 200L) {
+                        lastMeaningfulKey = meaningfulKey
+                        lastPublishMs = nowMs
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                roomRepository.publishLiveSnapshot(
+                                    roomId = roomPrefsState.activeRoomId,
+                                    managerUid = effectiveManagerUid,
+                                    isLive = true,
+                                    snapshot = snap,
+                                    buzzerWinnerName = buzzerName
+                                )
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
     val trialStateOrNull by localTrialManager.trialStateFlow
         .collectAsStateWithLifecycle(initialValue = null)
     val localRequestState by localActivationManager.requestStateFlow
@@ -305,6 +509,46 @@ private fun AuthAndActivationGate() {
             authError = null
             statusInfoMessage = null
         }
+    }
+
+    val isDeviceActivationRevoked = effectiveDeviceActivation != null && (
+        effectiveDeviceActivation.status == ActivationStatus.SUSPENDED ||
+            effectiveDeviceActivation.status == ActivationStatus.REJECTED ||
+            effectiveDeviceActivation.isExpiredAt(nowMillis)
+        )
+    LaunchedEffect(isDeviceActivationRevoked, signedInUser == null) {
+        if (signedInUser == null) {
+            appContainer.lanSessionManager.setAccountSuspensionLock(
+                locked = isDeviceActivationRevoked,
+                reason = effectiveDeviceActivation?.rejectionReason.orEmpty()
+                    .ifBlank { "تم إيقاف صلاحية هذا الجهاز من قِبل مالك البرنامج." }
+            )
+        }
+    }
+
+    val viewerUrl = activeViewerUrl
+    val committeeSession = activeCommitteeSession
+    val teamLeaderSession = activeTeamLeaderSession
+    if (!viewerUrl.isNullOrBlank()) {
+        ViewerLiveScreen(
+            broadcastUrl = viewerUrl,
+            onExitClick = { activeViewerUrl = null }
+        )
+        return
+    }
+    if (teamLeaderSession != null) {
+        TeamLeaderLiveScreen(
+            session = teamLeaderSession,
+            onSignOut = { activeTeamLeaderSession = null }
+        )
+        return
+    }
+    if (committeeSession != null) {
+        CommitteeControlScreen(
+            session = committeeSession,
+            onSignOut = { activeCommitteeSession = null }
+        )
+        return
     }
 
     if (signedInUser != null) {
@@ -542,6 +786,109 @@ private fun AuthAndActivationGate() {
                 scope.launch {
                     localActivationManager.clearRequest()
                 }
+            },
+            initialViewerUrl = roomPrefsState.lastViewerUrl,
+            initialTeamLeaderHost = roomPrefsState.lastTeamLeaderHost,
+            isJoiningCommittee = isJoiningCommittee,
+            committeeError = committeeError,
+            isJoiningTeamLeader = isJoiningTeamLeader,
+            teamLeaderError = teamLeaderError,
+            onOpenViewerBroadcast = { url ->
+                scope.launch { roomPrefs.saveLastViewerUrl(url) }
+                activeViewerUrl = url
+            },
+            onJoinTeamLeader = { hostOrCode, leaderName, password ->
+                if (isJoiningTeamLeader) return@AuthScreen
+                val attemptKey = "${hostOrCode.trim().uppercase()}:${RoomSecurityCrypto.normalizeMemberName(leaderName)}"
+                val nowAttempt = System.currentTimeMillis()
+                val existingAttempt = teamLeaderFailedAttempts[attemptKey]
+                if (existingAttempt != null && existingAttempt.second > nowAttempt) {
+                    val waitSec = ((existingAttempt.second - nowAttempt) / 1000L).coerceAtLeast(1L)
+                    teamLeaderError = "تم إيقاف المحاولات مؤقتاً بسبب أخطاء متكررة. انتظر $waitSec ثانية."
+                    return@AuthScreen
+                }
+                scope.launch {
+                    isJoiningTeamLeader = true
+                    teamLeaderError = null
+                    val result = appContainer.lanClientRepository.joinAsTeamLeader(
+                        hostOrCode = hostOrCode,
+                        leaderName = leaderName,
+                        password = password,
+                        deviceName = appContainer.deviceSignatureInfo.deviceModel.ifBlank { "هاتف رئيس الفريق" }
+                    )
+                    result.fold(
+                        onSuccess = { session ->
+                            teamLeaderFailedAttempts = teamLeaderFailedAttempts - attemptKey
+                            roomPrefs.saveLastTeamLeaderHost(hostOrCode)
+                            activeTeamLeaderSession = session
+                        },
+                        onFailure = { err ->
+                            val prevCount = if (existingAttempt == null || (existingAttempt.second > 0 && existingAttempt.second <= nowAttempt)) {
+                                0
+                            } else existingAttempt.first
+                            val nextCount = prevCount + 1
+                            val lockUntil = if (nextCount >= 5) nowAttempt + 30_000L else 0L
+                            teamLeaderFailedAttempts = teamLeaderFailedAttempts + (attemptKey to (nextCount to lockUntil))
+                            teamLeaderError = if (lockUntil > 0L) {
+                                "محاولات خاطئة متكررة. تم قفل المحاولة لمدة 30 ثانية."
+                            } else {
+                                err.message ?: "تعذر الدخول كرئيس فريق. تحقق من الرمز وكلمة المرور."
+                            }
+                        }
+                    )
+                    isJoiningTeamLeader = false
+                }
+            },
+            onJoinCommittee = { roomId, broadcastUrl, memberName, pin ->
+                if (isJoiningCommittee) return@AuthScreen
+                val attemptKey = "${roomId.trim().uppercase()}:${RoomSecurityCrypto.normalizeMemberName(memberName)}"
+                val nowAttempt = System.currentTimeMillis()
+                val existingAttempt = committeeFailedAttempts[attemptKey]
+                if (existingAttempt != null && existingAttempt.second > nowAttempt) {
+                    val waitSec = ((existingAttempt.second - nowAttempt) / 1000L).coerceAtLeast(1L)
+                    committeeError = "تم إيقاف المحاولات مؤقتاً بسبب أخطاء متكررة. انتظر $waitSec ثانية."
+                    return@AuthScreen
+                }
+                scope.launch {
+                    isJoiningCommittee = true
+                    committeeError = null
+                    val parsed = BroadcastLinkParser.parse(broadcastUrl)
+                    val result = if (parsed is ParsedBroadcastLink.LocalLan) {
+                        appContainer.lanCommitteeClient.joinLanCommittee(
+                            baseUrl = parsed.baseUrl,
+                            roomId = roomId,
+                            displayName = memberName,
+                            pin = pin
+                        )
+                    } else {
+                        roomRepository.verifyAndJoinCommitteeCloud(
+                            roomIdInput = roomId,
+                            broadcastUrlInput = broadcastUrl,
+                            memberNameInput = memberName,
+                            pinInput = pin
+                        )
+                    }
+                    when (result) {
+                        is CommitteeJoinResult.Success -> {
+                            committeeFailedAttempts = committeeFailedAttempts - attemptKey
+                            activeCommitteeSession = result.session
+                        }
+                        is CommitteeJoinResult.Error -> {
+                            val prevCount = if (existingAttempt == null || (existingAttempt.second > 0 && existingAttempt.second <= nowAttempt)) {
+                                0
+                            } else existingAttempt.first
+                            val nextCount = prevCount + 1
+                            val lockUntil = if (nextCount >= 5) nowAttempt + 30_000L else 0L
+                            committeeFailedAttempts = committeeFailedAttempts + (attemptKey to (nextCount to lockUntil))
+                            committeeError = if (lockUntil > 0L) {
+                                "محاولات خاطئة متكررة. تم قفل المحاولة لمدة 30 ثانية."
+                            } else {
+                                result.message
+                            }
+                        }
+                    }
+                    isJoiningCommittee = false
+                }
             }
         )
     }
@@ -611,9 +958,10 @@ private fun AccessGateContent(
                 deviceApprovedSession != null,
                 activeSession.role
             ) {
+                val container = (gateContext.applicationContext as? RamadanQuizApp)?.container
+                container?.lanSessionManager?.setAccountSuspensionLock(locked = false)
                 val unlockedReal = state is AccessGateUiState.Unlocked || deviceApprovedSession != null
                 if (unlockedReal && activeSession.role.canManageCompetition) {
-                    val container = (gateContext.applicationContext as? RamadanQuizApp)?.container
                     container?.cloudBackupRepository?.syncIfAutoBackupDue(user)
                 }
             }
@@ -654,6 +1002,28 @@ private fun AccessGateContent(
         }
 
         else -> {
+            val gateContext = LocalContext.current
+            LaunchedEffect(state) {
+                val container = (gateContext.applicationContext as? RamadanQuizApp)?.container
+                if (state is AccessGateUiState.SuspendedOrExpired ||
+                    state is AccessGateUiState.Rejected ||
+                    state is AccessGateUiState.DeviceMismatch
+                ) {
+                    val reason = when (state) {
+                        is AccessGateUiState.SuspendedOrExpired ->
+                            if (state.isExpired) "انتهت مدة اشتراك مدير المسابقة."
+                            else state.activation.rejectionReason.ifBlank { "تم إيقاف صلاحية حسابك من قِبل مالك البرنامج." }
+                        is AccessGateUiState.Rejected ->
+                            state.activation.rejectionReason.ifBlank { "تم رفض طلب تفعيل حسابك." }
+                        is AccessGateUiState.DeviceMismatch ->
+                            "هذا الحساب مرتبط بجهاز آخر ولا يمكن استخدام البث من هذا الجهاز."
+                        else -> "تم إيقاف صلاحية مدير المسابقة."
+                    }
+                    container?.lanSessionManager?.setAccountSuspensionLock(locked = true, reason = reason)
+                } else {
+                    container?.lanSessionManager?.setAccountSuspensionLock(locked = false)
+                }
+            }
             val waitingRole = (state as? AccessGateUiState.WaitingApproval)
                 ?.activation
                 ?.requestedRole

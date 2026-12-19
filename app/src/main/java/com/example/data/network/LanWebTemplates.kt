@@ -135,8 +135,22 @@ object LanWebTemplates {
           <script>
             function render(s) {
               document.getElementById('compName').textContent = s.competitionName || 'المسابقة الرمضانية';
-              document.getElementById('daySec').textContent = 'اليوم ' + s.dayId + ' • الفقرة ' + s.sectionNumber + ': ' + (s.sectionName || '');
               document.getElementById('organizer').textContent = 'إدارة وتنظيم: ' + (s.organizerName || '');
+
+              if (s.isLive === false) {
+                document.getElementById('daySec').textContent = 'غير متصل حالياً — بانتظار بدء البث';
+                document.getElementById('timer').textContent = '--';
+                document.getElementById('timer').className = 'timer';
+                document.getElementById('scores').innerHTML = '';
+                document.getElementById('buzzerBanner').style.display = 'none';
+                document.getElementById('hints').innerHTML = '<span class="pill">⏳ البث المباشر غير نشط</span>';
+                document.getElementById('qText').textContent = 'البث لم يتم بعد — بانتظار تشغيل مدير المسابقة للبث المباشر';
+                document.getElementById('options').innerHTML = '';
+                document.getElementById('answerBox').style.display = 'none';
+                return;
+              }
+
+              document.getElementById('daySec').textContent = 'اليوم ' + s.dayId + ' • الفقرة ' + s.sectionNumber + ': ' + (s.sectionName || '');
 
               const tEl = document.getElementById('timer');
               tEl.textContent = (s.timerSecondsLeft || 0) + ' ث';

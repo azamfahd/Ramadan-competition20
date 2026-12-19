@@ -733,5 +733,364 @@ test("Cloud backup: strictly isolated per userId, supports create/update/list/de
   await assertSucceeds(aliceSliceDoc.delete());
 });
 
+// ---------------------------------------------------------------------------
+// Competition Rooms, Live Broadcast State, Committee Members & Actions
+// ---------------------------------------------------------------------------
+
+function validRoomPayload(roomId, managerUid, overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  return {
+    roomId,
+    managerUid,
+    managerName: "مدير المسابقة",
+    competitionName: "المسابقة الرمضانية",
+    organizerName: "اللجنة المنظمة",
+    broadcastToken: "AbCdEfGh12345678",
+    cloudBroadcastUrl: `https://ramadanquiz-watch.web.app/watch?room=${roomId}&token=AbCdEfGh12345678`,
+    lanBroadcastUrl: "http://192.168.1.10:8080/tv",
+    isLive: false,
+    status: "ACTIVE",
+    suspensionReason: "",
+    allowCommitteeJoin: true,
+    committeeCount: 0,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function validLiveStatePayload(roomId, managerUid, overrides = {}) {
+  return {
+    roomId,
+    managerUid,
+    competitionName: "المسابقة الرمضانية",
+    organizerName: "اللجنة المنظمة",
+    isLive: true,
+    dayId: 1,
+    sectionNumber: 1,
+    sectionName: "الفقرة الجماعية",
+    questionText: "ما هي أطول سورة في القرآن الكريم؟",
+    questionType: "DIRECT",
+    options: ["البقرة", "آل عمران", "النساء", "المائدة"],
+    requiredLetter: "",
+    surahHint: "",
+    showAnswer: false,
+    revealedAnswer: "",
+    timerSecondsLeft: 30,
+    timerRunning: true,
+    activeTeamName: "فريق النور",
+    buzzerWinnerName: "",
+    teams: [
+      { id: 1, name: "فريق النور", color: "#0B5D41", totalPoints: 10 },
+      { id: 2, name: "فريق الهدى", color: "#14273D", totalPoints: 8 },
+    ],
+    updatedAt: new Date(Date.now() - 1000),
+    ...overrides,
+  };
+}
+
+const SAMPLE_PIN_HASH = "a".repeat(64);
+const WRONG_PIN_HASH = "b".repeat(64);
+
+function validCommitteeMemberPayload(roomId, memberId, managerUid, overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  return {
+    memberId,
+    roomId,
+    managerUid,
+    displayName: "خالد المحكم",
+    normalizedName: "خالد المحكم",
+    pinSalt: "SaltValue1234567",
+    pinHash: SAMPLE_PIN_HASH,
+    isActive: true,
+    permissions: {
+      canManageSession: true,
+      canSwitchQuestions: true,
+      canControlTimer: true,
+      canRecordScores: true,
+      canRevealAnswer: false,
+    },
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function validCommitteeActionPayload(roomId, actionId, memberId, overrides = {}) {
+  const now = new Date(Date.now() - 1000);
+  return {
+    actionId,
+    roomId,
+    memberId,
+    memberName: "خالد المحكم",
+    pinProof: SAMPLE_PIN_HASH,
+    type: "SCORE_ADJUST",
+    targetTeamName: "فريق النور",
+    pointsDelta: 5,
+    note: "",
+    status: "PENDING",
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+async function seedApprovedManager(ownerDb, uid, email = ALICE_EMAIL) {
+  const now = new Date(Date.now() - 5000);
+  await assertSucceeds(
+    ownerDb.collection("activations").doc(uid).set({
+      userId: uid,
+      displayName: "مدير معتمد",
+      email,
+      organizationName: "مسجد النور",
+      note: "",
+      requestedRole: "MANAGER",
+      approvedRole: "MANAGER",
+      requestedPlan: "ONE_MONTH",
+      requestedDays: 30,
+      approvedDays: 30,
+      status: "APPROVED",
+      rejectionReason: "",
+      deviceSignatureKey: "RQ-TEST-0001-0002",
+      boundDeviceKey: "RQ-TEST-0001-0002",
+      createdAt: now,
+      updatedAt: now,
+      activatedAt: now,
+      expiresAt: new Date(Date.now() + 86400 * 1000 * 10),
+    })
+  );
+}
+
+test("Competition room lifecycle, public get without list, and owner suspension guard", async () => {
+  const roomId = "RQ-7K4M-9X2P";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: ALICE_EMAIL, email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: BOB_EMAIL, email_verified: true }).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+  const anonDb = testEnv.unauthenticatedContext().firestore();
+
+  await seedApprovedManager(ownerDb, ALICE_UID);
+
+  await assertSucceeds(aliceDb.collection("competition_rooms").doc(roomId).set(validRoomPayload(roomId, ALICE_UID)));
+  await assertSucceeds(anonDb.collection("competition_rooms").doc(roomId).get());
+  await assertFails(anonDb.collection("competition_rooms").get());
+  await assertFails(bobDb.collection("competition_rooms").get());
+  await assertFails(
+    bobDb.collection("competition_rooms").doc(roomId).update({
+      isLive: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("competition_rooms").doc(roomId).update({
+      isLive: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(ownerDb.collection("competition_rooms").get());
+  await assertSucceeds(
+    ownerDb.collection("competition_rooms").doc(roomId).update({
+      status: "SUSPENDED",
+      isLive: false,
+      allowCommitteeJoin: false,
+      suspensionReason: "مخالفة",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("competition_rooms").doc(roomId).update({
+      status: "ACTIVE",
+      isLive: true,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});
+
+test("Live broadcast state hides unrevealed answers and denies anonymous writes", async () => {
+  const roomId = "RQ-8L5N-3Y4Q";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: ALICE_EMAIL, email_verified: true }).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+  const anonDb = testEnv.unauthenticatedContext().firestore();
+
+  await seedApprovedManager(ownerDb, ALICE_UID);
+
+  await assertSucceeds(aliceDb.collection("competition_rooms").doc(roomId).set(validRoomPayload(roomId, ALICE_UID)));
+  await assertFails(
+    aliceDb.collection("competition_rooms").doc(roomId).collection("live_state").doc("current")
+      .set(validLiveStatePayload(roomId, ALICE_UID, { showAnswer: false, revealedAnswer: "البقرة" }))
+  );
+  await assertSucceeds(
+    aliceDb.collection("competition_rooms").doc(roomId).collection("live_state").doc("current")
+      .set(validLiveStatePayload(roomId, ALICE_UID, { showAnswer: false, revealedAnswer: "" }))
+  );
+  await assertSucceeds(anonDb.collection("competition_rooms").doc(roomId).collection("live_state").doc("current").get());
+  await assertFails(
+    anonDb.collection("competition_rooms").doc(roomId).collection("live_state").doc("current")
+      .set(validLiveStatePayload(roomId, ALICE_UID))
+  );
+});
+
+test("Committee members cannot be listed publicly and actions require valid PIN proof", async () => {
+  const roomId = "RQ-9M6P-4Z5R";
+  const memberId = "cm_1234567890abcdef12345678";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: ALICE_EMAIL, email_verified: true }).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+  const anonDb = testEnv.unauthenticatedContext().firestore();
+
+  await seedApprovedManager(ownerDb, ALICE_UID);
+
+  await assertSucceeds(aliceDb.collection("competition_rooms").doc(roomId).set(validRoomPayload(roomId, ALICE_UID)));
+  await assertSucceeds(
+    aliceDb.collection("competition_rooms").doc(roomId).collection("committee_members").doc(memberId)
+      .set(validCommitteeMemberPayload(roomId, memberId, ALICE_UID))
+  );
+  await assertFails(anonDb.collection("competition_rooms").doc(roomId).collection("committee_members").get());
+  await assertSucceeds(anonDb.collection("competition_rooms").doc(roomId).collection("committee_members").doc(memberId).get());
+  await assertFails(
+    anonDb.collection("competition_rooms").doc(roomId).collection("committee_actions").doc("act_bad1")
+      .set(validCommitteeActionPayload(roomId, "act_bad1", memberId, { pinProof: WRONG_PIN_HASH }))
+  );
+  await assertSucceeds(
+    anonDb.collection("competition_rooms").doc(roomId).collection("committee_actions").doc("act_good1")
+      .set(validCommitteeActionPayload(roomId, "act_good1", memberId))
+  );
+  await assertSucceeds(
+    aliceDb.collection("competition_rooms").doc(roomId).collection("committee_actions").doc("act_good1")
+      .update({ status: "APPLIED", updatedAt: new Date(Date.now() - 100) })
+  );
+  // Spoofed memberName with valid PIN proof must be rejected
+  await assertFails(
+    anonDb.collection("competition_rooms").doc(roomId).collection("committee_actions").doc("act_spoof")
+      .set(validCommitteeActionPayload(roomId, "act_spoof", memberId, { memberName: "مدير مزيف" }))
+  );
+});
+
+test("Suspended Google-UID manager loses room, live_state, committee writes and disabled committee blocks actions", async () => {
+  const roomId = "RQ-3H7K-2M4N";
+  const memberId = "cm_abcdef1234567890abcdef12";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: ALICE_EMAIL, email_verified: true }).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+  const anonDb = testEnv.unauthenticatedContext().firestore();
+
+  // Unapproved Google user cannot create a room
+  await assertFails(aliceDb.collection("competition_rooms").doc(roomId).set(validRoomPayload(roomId, ALICE_UID)));
+
+  // Approve Alice as MANAGER
+  await seedApprovedManager(ownerDb, ALICE_UID);
+  await assertSucceeds(aliceDb.collection("competition_rooms").doc(roomId).set(validRoomPayload(roomId, ALICE_UID)));
+  await assertSucceeds(
+    aliceDb.collection("competition_rooms").doc(roomId).collection("committee_members").doc(memberId)
+      .set(validCommitteeMemberPayload(roomId, memberId, ALICE_UID))
+  );
+
+  // Disabling allowCommitteeJoin blocks committee actions immediately
+  await assertSucceeds(
+    ownerDb.collection("competition_rooms").doc(roomId).update({
+      allowCommitteeJoin: false,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(
+    anonDb.collection("competition_rooms").doc(roomId).collection("committee_actions").doc("act_blocked1")
+      .set(validCommitteeActionPayload(roomId, "act_blocked1", memberId))
+  );
+
+  // Suspending Alice's activation immediately blocks her room, live_state, and committee_members writes
+  await assertSucceeds(
+    ownerDb.collection("activations").doc(ALICE_UID).update({
+      status: "SUSPENDED",
+      rejectionReason: "إيقاف إداري",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("competition_rooms").doc(roomId).update({
+      isLive: true,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("competition_rooms").doc(roomId).collection("live_state").doc("current")
+      .set(validLiveStatePayload(roomId, ALICE_UID))
+  );
+  await assertFails(
+    aliceDb.collection("competition_rooms").doc(roomId).collection("committee_members").doc(memberId)
+      .update({ isActive: false, updatedAt: new Date(Date.now() - 100) })
+  );
+  // Owner bypass still works to suspend/audit the room
+  await assertSucceeds(
+    ownerDb.collection("competition_rooms").doc(roomId).update({
+      status: "SUSPENDED",
+      isLive: false,
+      allowCommitteeJoin: false,
+      suspensionReason: "إيقاف صلاحية المدير",
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});
+
+test("Unapproved device IDs cannot create rooms and suspended rooms block live state writes", async () => {
+  const roomId = "RQ-5T2W-8N9C";
+  const fakeDeviceUid = "device_RQ-FAKE-0000-0000";
+  const approvedDeviceUid = "device_RQ-APPR-1111-2222";
+  const anonDb = testEnv.unauthenticatedContext().firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+
+  // Unapproved device ID rejected
+  await assertFails(
+    anonDb.collection("competition_rooms").doc(roomId).set(validRoomPayload(roomId, fakeDeviceUid))
+  );
+
+  // Seed an approved manager activation record by owner
+  const now = new Date(Date.now() - 3000);
+  await assertSucceeds(
+    ownerDb.collection("activations").doc(approvedDeviceUid).set({
+      userId: approvedDeviceUid,
+      displayName: "مدير معتمد",
+      email: "mgr@example.com",
+      organizationName: "مسجد النور",
+      note: "",
+      requestedRole: "MANAGER",
+      approvedRole: "MANAGER",
+      requestedPlan: "ONE_MONTH",
+      requestedDays: 30,
+      approvedDays: 30,
+      status: "APPROVED",
+      rejectionReason: "",
+      deviceSignatureKey: "RQ-APPR-1111-2222",
+      boundDeviceKey: "RQ-APPR-1111-2222",
+      createdAt: now,
+      updatedAt: now,
+      activatedAt: now,
+      expiresAt: new Date(Date.now() + 86400 * 1000 * 10),
+    })
+  );
+
+  // Approved device manager can create room and push live state
+  await assertSucceeds(
+    anonDb.collection("competition_rooms").doc(roomId).set(validRoomPayload(roomId, approvedDeviceUid))
+  );
+  // Device manager cannot overwrite broadcastToken on update
+  await assertFails(
+    anonDb.collection("competition_rooms").doc(roomId).update({
+      broadcastToken: "HijackedToken999",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  // Owner suspends room -> live_state updates are blocked
+  await assertSucceeds(
+    ownerDb.collection("competition_rooms").doc(roomId).update({
+      status: "SUSPENDED",
+      isLive: false,
+      allowCommitteeJoin: false,
+      suspensionReason: "إيقاف مؤقت",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+  await assertFails(
+    anonDb.collection("competition_rooms").doc(roomId).collection("live_state").doc("current")
+      .set(validLiveStatePayload(roomId, approvedDeviceUid))
+  );
+});
+
 
 

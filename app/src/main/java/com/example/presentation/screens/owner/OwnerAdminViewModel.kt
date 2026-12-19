@@ -3,6 +3,7 @@ package com.example.presentation.screens.owner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.repository.ActivationRepository
+import com.example.data.repository.CompetitionRoomRepository
 import com.example.data.repository.DatabaseConnectionReport
 import com.example.domain.model.AccessRole
 import com.example.domain.model.ActivationStatus
@@ -47,7 +48,8 @@ sealed interface OwnerAdminEvent {
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class OwnerAdminViewModel(
-    private val activationRepository: ActivationRepository
+    private val activationRepository: ActivationRepository,
+    private val competitionRoomRepository: CompetitionRoomRepository
 ) : ViewModel() {
 
     private val retryTrigger = MutableStateFlow(0)
@@ -165,14 +167,25 @@ class OwnerAdminViewModel(
         lockToDevice: Boolean = true
     ) {
         val deviceKeyToBind = if (lockToDevice) item.deviceSignatureKey else ""
-        runAction("تم تفعيل حساب ${item.displayName} بصلاحية ${role.titleAr}.") {
-            activationRepository.approveActivation(
+        val shouldReactivateRooms = item.status == ActivationStatus.SUSPENDED && role.canManageCompetition
+        runActionWithMessage {
+            val res = activationRepository.approveActivation(
                 targetUid = item.userId,
                 approvedRole = role,
                 approvedDays = plan.days,
                 isLifetime = plan.isLifetimePlan,
                 boundDeviceKey = deviceKeyToBind
             )
+            val err = res.exceptionOrNull()
+            if (err != null) return@runActionWithMessage Result.failure(err)
+            val roomNote = if (shouldReactivateRooms) {
+                formatReactivateNote(
+                    competitionRoomRepository.ownerReactivateRoomsByManagerUids(managerUidsFor(item))
+                )
+            } else {
+                ""
+            }
+            Result.success("تم تفعيل حساب ${item.displayName} بصلاحية ${role.titleAr}.$roomNote")
         }
     }
 
@@ -184,14 +197,25 @@ class OwnerAdminViewModel(
         lockToDevice: Boolean = true
     ) {
         val deviceKeyToBind = if (lockToDevice) item.deviceSignatureKey else ""
-        runAction("تم تفعيل حساب ${item.displayName} بنجاح.") {
-            activationRepository.approveActivation(
+        val shouldReactivateRooms = item.status == ActivationStatus.SUSPENDED && role.canManageCompetition
+        runActionWithMessage {
+            val res = activationRepository.approveActivation(
                 targetUid = item.userId,
                 approvedRole = role,
                 approvedDays = days,
                 isLifetime = isLifetime,
                 boundDeviceKey = deviceKeyToBind
             )
+            val err = res.exceptionOrNull()
+            if (err != null) return@runActionWithMessage Result.failure(err)
+            val roomNote = if (shouldReactivateRooms) {
+                formatReactivateNote(
+                    competitionRoomRepository.ownerReactivateRoomsByManagerUids(managerUidsFor(item))
+                )
+            } else {
+                ""
+            }
+            Result.success("تم تفعيل حساب ${item.displayName} بنجاح.$roomNote")
         }
     }
 
@@ -227,43 +251,127 @@ class OwnerAdminViewModel(
     }
 
     fun updateRole(item: UserActivation, newRole: AccessRole) {
-        runAction("تم تحديث صلاحية ${item.displayName} إلى ${newRole.titleAr}.") {
-            activationRepository.updateUserRole(
+        val wasManager = item.approvedRole.canManageCompetition
+        val isNowManager = newRole.canManageCompetition
+        runActionWithMessage {
+            val res = activationRepository.updateUserRole(
                 targetUid = item.userId,
                 newRole = newRole
             )
+            val err = res.exceptionOrNull()
+            if (err != null) return@runActionWithMessage Result.failure(err)
+            val roomNote = when {
+                wasManager && !isNowManager -> {
+                    formatSuspendNote(
+                        competitionRoomRepository.ownerSuspendRoomsByManagerUids(
+                            managerUids = managerUidsFor(item),
+                            reason = "تم تغيير صلاحية مدير المسابقة من قِبل مالك البرنامج"
+                        )
+                    )
+                }
+                !wasManager && isNowManager && item.status == ActivationStatus.APPROVED -> {
+                    formatReactivateNote(
+                        competitionRoomRepository.ownerReactivateRoomsByManagerUids(
+                            managerUidsFor(item)
+                        )
+                    )
+                }
+                else -> ""
+            }
+            Result.success("تم تحديث صلاحية ${item.displayName} إلى ${newRole.titleAr}.$roomNote")
         }
     }
 
     fun rejectRequest(item: UserActivation, reason: String) {
-        runAction("تم رفض طلب ${item.displayName}.") {
-            activationRepository.rejectOrSuspendActivation(
+        runActionWithMessage {
+            val res = activationRepository.rejectOrSuspendActivation(
                 targetUid = item.userId,
                 newStatus = ActivationStatus.REJECTED,
                 reason = reason
             )
+            val err = res.exceptionOrNull()
+            if (err != null) return@runActionWithMessage Result.failure(err)
+            val roomNote = formatSuspendNote(
+                competitionRoomRepository.ownerSuspendRoomsByManagerUids(
+                    managerUids = managerUidsFor(item),
+                    reason = reason.ifBlank { "تم رفض طلب صلاحية مدير المسابقة من قِبل مالك البرنامج" }
+                )
+            )
+            Result.success("تم رفض طلب ${item.displayName}.$roomNote")
         }
     }
 
     fun suspendUser(item: UserActivation, reason: String) {
-        runAction("تم إيقاف حساب ${item.displayName}.") {
-            activationRepository.rejectOrSuspendActivation(
+        runActionWithMessage {
+            val res = activationRepository.rejectOrSuspendActivation(
                 targetUid = item.userId,
                 newStatus = ActivationStatus.SUSPENDED,
                 reason = reason
             )
+            val err = res.exceptionOrNull()
+            if (err != null) return@runActionWithMessage Result.failure(err)
+            val roomNote = formatSuspendNote(
+                competitionRoomRepository.ownerSuspendRoomsByManagerUids(
+                    managerUids = managerUidsFor(item),
+                    reason = reason.ifBlank { "تم إيقاف صلاحية مدير المسابقة من قِبل مالك البرنامج" }
+                )
+            )
+            Result.success("تم إيقاف حساب ${item.displayName}.$roomNote")
         }
     }
 
     fun deleteUserRecord(item: UserActivation) {
-        runAction("تم حذف سجل ${item.displayName}.") {
-            activationRepository.deleteActivation(item.userId)
+        runActionWithMessage {
+            val roomNote = formatSuspendNote(
+                competitionRoomRepository.ownerSuspendRoomsByManagerUids(
+                    managerUids = managerUidsFor(item),
+                    reason = "تم حذف سجل مدير المسابقة من قِبل مالك البرنامج"
+                )
+            )
+            val res = activationRepository.deleteActivation(item.userId)
+            val err = res.exceptionOrNull()
+            if (err != null) return@runActionWithMessage Result.failure(err)
+            Result.success("تم حذف سجل ${item.displayName}.$roomNote")
         }
     }
+
+    private fun formatSuspendNote(result: Result<Int>): String = result.fold(
+        onSuccess = { count ->
+            if (count > 0) " وتم إيقاف $count غرفة بث ومشاهدين ولجنة تحكيم تلقائياً." else ""
+        },
+        onFailure = {
+            " (تعذر تحديث حالة غرف البث حالياً؛ تحقق من تبويب الغرف)"
+        }
+    )
+
+    private fun formatReactivateNote(result: Result<Int>): String = result.fold(
+        onSuccess = { count ->
+            if (count > 0) " وتمت إعادة إتاحة $count غرفة بث." else ""
+        },
+        onFailure = {
+            " (تعذر إعادة إتاحة غرف البث تلقائياً؛ تحقق من تبويب الغرف)"
+        }
+    )
+
+    private fun managerUidsFor(item: UserActivation): List<String> = buildList {
+        if (item.userId.isNotBlank()) add(item.userId.trim())
+        val sig = item.deviceSignatureKey.trim()
+        if (sig.isNotBlank()) {
+            add("device_$sig")
+        }
+    }.distinct()
 
     private fun runAction(
         successMessage: String,
         block: suspend () -> Result<Unit>
+    ) {
+        runActionWithMessage {
+            block().map { successMessage }
+        }
+    }
+
+    private fun runActionWithMessage(
+        block: suspend () -> Result<String>
     ) {
         if (actionInProgressFlow.value) return
         viewModelScope.launch {
@@ -271,7 +379,7 @@ class OwnerAdminViewModel(
             val result = block()
             actionInProgressFlow.value = false
             result.fold(
-                onSuccess = { _events.emit(OwnerAdminEvent.Info(successMessage)) },
+                onSuccess = { msg -> _events.emit(OwnerAdminEvent.Info(msg)) },
                 onFailure = { err ->
                     _events.emit(
                         OwnerAdminEvent.Error(

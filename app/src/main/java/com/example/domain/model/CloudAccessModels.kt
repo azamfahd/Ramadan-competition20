@@ -6,11 +6,15 @@ enum class AccessRole(
 ) {
     OWNER(
         titleAr = "مالك البرنامج",
-        descriptionAr = "كامل الصلاحيات وإدارة طلبات التفعيل والمشتركين"
+        descriptionAr = "كامل الصلاحيات وإدارة طلبات التفعيل ومراقبة الغرف"
     ),
     MANAGER(
         titleAr = "مدير المسابقة",
-        descriptionAr = "إدارة الفرق والأسئلة والجلسات والبث والتقارير"
+        descriptionAr = "إدارة الفرق والأسئلة والجلسات والشبكة والبث ولجنة التحكيم"
+    ),
+    COMMITTEE_MEMBER(
+        titleAr = "عضو لجنة التحكيم",
+        descriptionAr = "إدارة الجلسة المباشرة والأسئلة والنقاط وفق الصلاحيات المحددة"
     ),
     TEAM_LEADER(
         titleAr = "رئيس فريق (الفرق)",
@@ -19,6 +23,10 @@ enum class AccessRole(
     CONTESTANT(
         titleAr = "متسابق / مشاهد",
         descriptionAr = "متابعة البث المباشر للجمهور وترتيب الفرق والنتائج"
+    ),
+    VIEWER(
+        titleAr = "مشاهد البث",
+        descriptionAr = "متابعة البث الحي عبر رابط المسابقة دون صلاحيات تحكم"
     ),
     NONE(
         titleAr = "غير مفعل",
@@ -31,8 +39,8 @@ enum class AccessRole(
     val canManageCompetition: Boolean
         get() = this == OWNER || this == MANAGER
 
-    val canJoinTeamLan: Boolean
-        get() = this == OWNER || this == MANAGER || this == TEAM_LEADER
+    val canOperateLiveSession: Boolean
+        get() = this == OWNER || this == MANAGER || this == COMMITTEE_MEMBER
 
     val canViewAudienceDisplay: Boolean
         get() = this != NONE
@@ -199,7 +207,12 @@ data class UserAccessSession(
     val isLifetime: Boolean = false,
     val isTrial: Boolean = false,
     val activation: UserActivation? = null,
-    val pendingRequestsCount: Int = 0
+    val pendingRequestsCount: Int = 0,
+    val activeRoomId: String? = null,
+    val activeBroadcastUrl: String? = null,
+    val memberId: String? = null,
+    val memberPinProof: String? = null,
+    val committeePermissions: CommitteePermissions? = null
 ) {
     fun remainingDaysAt(nowMillis: Long): Int? {
         if (role == AccessRole.OWNER || isLifetime) return null

@@ -23,12 +23,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.EventNote
@@ -79,6 +81,11 @@ import com.example.presentation.common.components.LoadingIndicator
 import com.example.presentation.common.components.parseHexColor
 import com.example.presentation.theme.EmeraldDeep
 import com.example.presentation.theme.GoldLuminous
+import com.example.presentation.theme.StepBlue
+import com.example.presentation.theme.StepGreenBright
+import com.example.presentation.theme.StepPlum
+import com.example.presentation.theme.SuccessGreen
+import com.example.presentation.theme.WarningAmber
 
 @Composable
 fun HomeScreen(
@@ -241,6 +248,20 @@ fun HomeScreen(
                 }
 
                 item {
+                    QuickStartStepsSection(
+                        teamsCount = state.teams.size,
+                        contestantCount = state.contestantCount,
+                        questionCount = state.questionCount,
+                        preparedDaysCount = state.preparedDaysCount,
+                        activeDayId = state.activeDayId,
+                        onAddTeams = onTeams,
+                        onQuestionBank = onQuestions,
+                        onDistributeQuestions = onPlanner,
+                        onStartCompetition = { onStartDay(state.activeDayId) }
+                    )
+                }
+
+                item {
                     LiveScoreboardCard(
                         teams = state.teams,
                         onViewLeaderboard = onLeaderboard
@@ -264,10 +285,10 @@ fun HomeScreen(
                     )
                 }
 
-                // Group 2: Administration & Setup (الإدارة والإعداد الشامل)
+                // Group 2: Administration & Schedule (متابعة أيام المسابقة)
                 item {
                     Text(
-                        text = "⚙️ الإدارة والإعداد الشامل",
+                        text = "📅 متابعة أيام المسابقة",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
@@ -276,54 +297,15 @@ fun HomeScreen(
                 }
 
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            DashboardTile(
-                                title = "الفرق والمتسابقون",
-                                subtitle = "${state.teams.size} فرق • ${state.contestantCount} متسابق",
-                                icon = Icons.Filled.Groups,
-                                accent = MaterialTheme.colorScheme.primary,
-                                onClick = onTeams,
-                                testTag = "home_teams_tile",
-                                modifier = Modifier.weight(1f)
-                            )
-                            DashboardTile(
-                                title = "أيام رمضان",
-                                subtitle = "${state.completedDaysCount} / 30 يوماً",
-                                icon = Icons.Filled.CalendarMonth,
-                                accent = MaterialTheme.colorScheme.secondary,
-                                onClick = onDays,
-                                testTag = "home_days_tile",
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            DashboardTile(
-                                title = "بنك الأسئلة",
-                                subtitle = "${state.questionCount} سؤال جاهز",
-                                icon = Icons.Filled.Quiz,
-                                accent = MaterialTheme.colorScheme.tertiary,
-                                onClick = onQuestions,
-                                testTag = "home_questions_tile",
-                                modifier = Modifier.weight(1f)
-                            )
-                            DashboardTile(
-                                title = "المخطط الشهري",
-                                subtitle = "توزيع أسئلة 30 يوماً",
-                                icon = Icons.Filled.EventNote,
-                                accent = MaterialTheme.colorScheme.primary,
-                                onClick = onPlanner,
-                                testTag = "home_planner_tile",
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
+                    DashboardTile(
+                        title = "أيام رمضان (${state.completedDaysCount} / 30 يوماً)",
+                        subtitle = "استعراض جميع الأيام، الجلسات المكتملة، والملخصات",
+                        icon = Icons.Filled.CalendarMonth,
+                        accent = MaterialTheme.colorScheme.secondary,
+                        onClick = onDays,
+                        testTag = "home_days_tile",
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
 
                 // Group 3: Results & Reports (النتائج والصدارة والتقارير)
@@ -390,8 +372,8 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             DashboardTile(
-                                title = "البث المحلي (TV وفرق)",
-                                subtitle = "ربط التلفاز وهواتف الفرق بالـ Wi-Fi",
+                                title = "البث المحلي والمباشر",
+                                subtitle = "بث المشاهدين وأعضاء لجنة التحكيم",
                                 icon = Icons.Filled.Wifi,
                                 accent = MaterialTheme.colorScheme.primary,
                                 onClick = onLanHub,
@@ -400,7 +382,7 @@ fun HomeScreen(
                             )
                             DashboardTile(
                                 title = "وضع رئيس الفريق",
-                                subtitle = "الانضمام بجرس السرعة والإجابات",
+                                subtitle = "حسابات رؤساء الفرق والجرس",
                                 icon = Icons.Filled.Devices,
                                 accent = MaterialTheme.colorScheme.tertiary,
                                 onClick = onTeamClient,
@@ -491,7 +473,6 @@ fun HomeScreen(
                     ParticipantRoleDashboard(
                         userAccess = userAccess,
                         onAudienceDisplay = onAudienceDisplay,
-                        onTeamClient = onTeamClient,
                         onLeaderboard = onLeaderboard,
                         onCompetitionGuide = onCompetitionGuide,
                         onSettings = onSettings
@@ -809,6 +790,380 @@ private fun DashboardTile(
 }
 
 @Composable
+private fun QuickStartStepsSection(
+    teamsCount: Int,
+    contestantCount: Int,
+    questionCount: Int,
+    preparedDaysCount: Int,
+    activeDayId: Int,
+    onAddTeams: () -> Unit,
+    onQuestionBank: () -> Unit,
+    onDistributeQuestions: () -> Unit,
+    onStartCompetition: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "خطوات تجهيز وبدء المسابقة",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = "اتبع الخطوات المرقّمة بالترتيب لتجهيز مسابقتك وتشغيلها بكل سهولة",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        // Steps 1 & 2 side by side
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            NumberedStepShortcutCard(
+                stepNumber = 1,
+                stepHint = "الخطوة الأولى",
+                title = "إضافة الفرق",
+                subtitle = "$teamsCount فرق • $contestantCount متسابق",
+                icon = Icons.Filled.Groups,
+                accent = StepBlue,
+                isCompleted = teamsCount >= 2 && contestantCount > 0,
+                onClick = onAddTeams,
+                testTag = "home_teams_tile",
+                modifier = Modifier.weight(1f)
+            )
+            NumberedStepShortcutCard(
+                stepNumber = 2,
+                stepHint = "الخطوة الثانية",
+                title = "بنك الأسئلة",
+                subtitle = "$questionCount سؤال جاهز",
+                icon = Icons.Filled.Quiz,
+                accent = WarningAmber,
+                isCompleted = questionCount > 0,
+                onClick = onQuestionBank,
+                testTag = "home_questions_tile",
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // Step 3 full width
+        NumberedStepWideCard(
+            stepNumber = 3,
+            stepHint = "الخطوة الثالثة",
+            title = "توزيع الأسئلة على الأيام",
+            subtitle = "المخطط الشهري الذكي • $preparedDaysCount / 30 يوماً جاهزاً",
+            icon = Icons.Filled.EventNote,
+            accent = StepPlum,
+            isCompleted = preparedDaysCount > 0,
+            onClick = onDistributeQuestions,
+            testTag = "home_planner_tile"
+        )
+
+        // Step 4 standout vibrant GREEN Start Competition CTA
+        StartCompetitionStepCard(
+            activeDayId = activeDayId,
+            onClick = onStartCompetition,
+            testTag = "home_step4_start_competition_button"
+        )
+    }
+}
+
+@Composable
+private fun NumberedStepShortcutCard(
+    stepNumber: Int,
+    stepHint: String,
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accent: Color,
+    isCompleted: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        onClick = onClick,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .testTag(testTag),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = 0.09f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(1.5.dp, accent.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Bold numbered circle badge
+                Surface(
+                    shape = CircleShape,
+                    color = accent,
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "$stepNumber",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        )
+                    }
+                }
+                if (isCompleted) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = "جاهز",
+                        tint = SuccessGreen,
+                        modifier = Modifier.size(20.dp)
+                    )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = accent.copy(alpha = 0.14f)
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier
+                                .padding(6.dp)
+                                .size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stepHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = accent
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NumberedStepWideCard(
+    stepNumber: Int,
+    stepHint: String,
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accent: Color,
+    isCompleted: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag(testTag),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = 0.09f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(1.5.dp, accent.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = accent,
+                shadowElevation = 2.dp,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "$stepNumber",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = stepHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = accent
+                    )
+                    if (isCompleted) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = "موزّع",
+                            tint = SuccessGreen,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = accent.copy(alpha = 0.14f)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier
+                        .padding(10.dp)
+                        .size(22.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StartCompetitionStepCard(
+    activeDayId: Int,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag(testTag),
+        shape = RoundedCornerShape(20.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        border = BorderStroke(1.5.dp, GoldLuminous.copy(alpha = 0.55f))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(SuccessGreen, StepGreenBright, EmeraldDeep)
+                    )
+                )
+                .padding(horizontal = 18.dp, vertical = 18.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White,
+                    shadowElevation = 3.dp,
+                    modifier = Modifier.size(46.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "4",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = SuccessGreen
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "الخطوة الرابعة • انطلق الآن",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = GoldLuminous
+                    )
+                    Text(
+                        text = "بدء المسابقة",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "إدارة جلسة اليوم $activeDayId والبث المباشر للجمهور",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.92f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.22f),
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = "بدء المسابقة",
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SectionPreviewChip(section: Section, onClick: () -> Unit) {
     Surface(
         modifier = Modifier
@@ -1062,7 +1417,6 @@ private fun RoleSessionHeaderCard(
 private fun ParticipantRoleDashboard(
     userAccess: UserAccessSession,
     onAudienceDisplay: () -> Unit,
-    onTeamClient: () -> Unit,
     onLeaderboard: () -> Unit,
     onCompetitionGuide: () -> Unit,
     onSettings: () -> Unit = {}
@@ -1073,16 +1427,20 @@ private fun ParticipantRoleDashboard(
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold
         )
-        if (userAccess.role.canJoinTeamLan) {
-            DashboardTile(
-                title = "شاشة رئيس الفريق (LAN)",
-                subtitle = "الانضمام لجلسة مدير المسابقة وإرسال جرس السرعة والإجابات",
-                icon = Icons.Filled.Devices,
-                accent = MaterialTheme.colorScheme.primary,
-                onClick = onTeamClient,
-                testTag = "role_team_client_tile",
+        if (userAccess.role == AccessRole.TEAM_LEADER) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth()
-            )
+            ) {
+                Text(
+                    text = "للدخول إلى شاشة جرس السرعة وإجابات فريقك، اضغط (خروج) ثم اختر تبويبة (رئيس الفريق) وأدخل رمز البث المحلي (LB-...) مع الاسم وكلمة المرور.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(14.dp)
+                )
+            }
         }
         DashboardTile(
             title = "شاشة العرض الجماهيري",

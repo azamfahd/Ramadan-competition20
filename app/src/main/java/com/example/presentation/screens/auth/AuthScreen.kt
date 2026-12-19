@@ -2,6 +2,7 @@ package com.example.presentation.screens.auth
 
 import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,6 +30,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
@@ -46,6 +49,7 @@ import androidx.compose.material.icons.filled.PhonelinkLock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TimerOff
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -119,16 +123,36 @@ fun AuthScreen(
     onSubmitDirectRequest: (PendingActivationDraft) -> Unit,
     onCheckDatabaseStatus: () -> Unit = {},
     onClearLocalRequest: () -> Unit = {},
+    initialViewerUrl: String = "",
+    initialTeamLeaderHost: String = "",
+    isJoiningCommittee: Boolean = false,
+    committeeError: String? = null,
+    isJoiningTeamLeader: Boolean = false,
+    teamLeaderError: String? = null,
+    onOpenViewerBroadcast: (String) -> Unit = {},
+    onJoinCommittee: (roomId: String, broadcastUrl: String, memberName: String, pin: String) -> Unit = { _, _, _, _ -> },
+    onJoinTeamLeader: (hostOrCode: String, leaderName: String, password: String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
 
     var isEditingRequest by rememberSaveable { mutableStateOf(false) }
+    var isAdminPanelOpen by rememberSaveable { mutableStateOf(false) }
+    var adminTabName by rememberSaveable { mutableStateOf(AdminPanelTab.ACTIVATION.name) }
+    val adminTab = remember(adminTabName) {
+        AdminPanelTab.entries.firstOrNull { it.name == adminTabName } ?: AdminPanelTab.ACTIVATION
+    }
+    var entryModeName by rememberSaveable { mutableStateOf(EntryPortalMode.VIEWER.name) }
+    val entryMode = remember(entryModeName) {
+        EntryPortalMode.entries.firstOrNull { it.name == entryModeName } ?: EntryPortalMode.VIEWER
+    }
 
     LaunchedEffect(submittedTransitionNonce) {
         if (submittedTransitionNonce > 0) {
             isEditingRequest = false
+            isAdminPanelOpen = true
+            adminTabName = AdminPanelTab.ACTIVATION.name
         }
     }
 
@@ -209,141 +233,462 @@ fun AuthScreen(
             .imePadding(),
         contentAlignment = Alignment.TopCenter
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 600.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            AuthHeroHeader(isWaitingScreen = showWaitingScreen)
-
-            AnimatedContent(
-                targetState = showWaitingScreen,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "auth_request_or_waiting"
-            ) { waitingMode ->
-                if (waitingMode && serverActivation != null) {
-                    DedicatedWaitingApprovalView(
-                        activation = serverActivation,
-                        deviceSignatureKey = deviceSignatureKey,
-                        isTrialActive = isTrialActive,
-                        isTrialExpired = isTrialExpired,
-                        trialRemainingDays = trialState.remainingDaysAt(nowMillis),
-                        isLoading = isLoading,
-                        isCheckingStatus = isCheckingStatus,
-                        errorMessage = errorMessage,
-                        statusInfoMessage = statusInfoMessage,
-                        nowMillis = nowMillis,
-                        onCheckDatabaseStatus = onCheckDatabaseStatus,
-                        onShareRequest = {
-                            val reqDeviceKey = serverActivation.deviceSignatureKey.ifBlank { deviceSignatureKey }
-                            val shareText = formatRequestShareMessage(
-                                name = serverActivation.displayName,
-                                org = serverActivation.organizationName,
-                                role = serverActivation.requestedRole.titleAr,
-                                plan = "${serverActivation.requestedPlan.titleAr} (${serverActivation.requestedPlan.subtitleAr})",
-                                deviceKey = reqDeviceKey,
-                                note = serverActivation.note
-                            )
-                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, shareText)
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            try {
-                                context.startActivity(Intent.createChooser(sendIntent, "إرسال طلب التفعيل عبر"))
-                            } catch (_: Exception) {
-                                clipboardManager.setText(AnnotatedString(shareText))
-                                Toast.makeText(context, "تم نسخ تفاصيل الطلب إلى الحافظة", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        onCopyDeviceKey = {
-                            val key = serverActivation.deviceSignatureKey.ifBlank { deviceSignatureKey }
-                            if (key.isNotBlank()) {
-                                clipboardManager.setText(AnnotatedString(key))
-                                Toast.makeText(context, "تم نسخ مفتاح توقيع الجهاز", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        onResumeTrial = onResumeDirectTrial,
-                        onStartTrial = {
-                            val role = serverActivation.requestedRole
-                                .takeIf { it in AccessRole.requestableRoles }
-                                ?: AccessRole.MANAGER
-                            onStartDirectTrial(role)
-                        },
-                        onEditRequest = {
-                            isEditingRequest = true
-                            onClearLocalRequest()
-                        }
-                    )
-                } else {
+        AnimatedContent(
+            targetState = isAdminPanelOpen,
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "auth_portal_vs_admin_panel",
+            modifier = Modifier.fillMaxSize()
+        ) { panelOpen ->
+            if (!panelOpen) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 600.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        DirectTrialBannerCard(
-                            trialState = trialState,
-                            isTrialActive = isTrialActive,
-                            isTrialExpired = isTrialExpired,
-                            selectedRole = selectedRole,
-                            isLoading = isLoading,
-                            nowMillis = nowMillis,
-                            onStartDirectTrial = { onStartDirectTrial(selectedRole) },
-                            onResumeDirectTrial = onResumeDirectTrial
+                        AuthTopAdminBar(
+                            hasStatusBadge = serverActivation != null || isTrialActive,
+                            onOpenAdminPanel = {
+                                adminTabName = AdminPanelTab.ACTIVATION.name
+                                isAdminPanelOpen = true
+                            }
                         )
 
-                        ActivationRequestFormCard(
-                            isUpdate = serverActivation != null,
-                            selectedRole = selectedRole,
-                            onRoleSelected = { selectedRoleName = it.name },
-                            selectedPlan = selectedPlan,
-                            onPlanSelected = { selectedPlanName = it.name },
-                            displayName = displayName,
-                            onDisplayNameChange = {
-                                displayName = it.take(80)
-                                if (showNameValidationError && it.trim().length >= 2) {
-                                    showNameValidationError = false
+                        if (serverActivation != null) {
+                            CompactActivationStatusPill(
+                                activation = serverActivation,
+                                deviceSignatureKey = deviceSignatureKey,
+                                nowMillis = nowMillis,
+                                onClick = {
+                                    adminTabName = AdminPanelTab.ACTIVATION.name
+                                    isAdminPanelOpen = true
                                 }
-                            },
-                            showNameValidationError = showNameValidationError,
-                            organizationName = organizationName,
-                            onOrganizationNameChange = { organizationName = it.take(100) },
-                            emailInput = emailInput,
-                            onEmailChange = { emailInput = it.take(150) },
-                            note = note,
-                            onNoteChange = { note = it.take(300) },
-                            deviceSignatureKey = deviceSignatureKey,
-                            isLoading = isLoading,
-                            isCheckingStatus = isCheckingStatus,
-                            errorMessage = errorMessage,
-                            statusInfoMessage = statusInfoMessage,
-                            onCopyDeviceKey = {
-                                if (deviceSignatureKey.isNotBlank()) {
-                                    clipboardManager.setText(AnnotatedString(deviceSignatureKey))
-                                    Toast.makeText(context, "تم نسخ مفتاح الجهاز", Toast.LENGTH_SHORT).show()
+                            )
+                        } else if (isTrialActive) {
+                            val remaining = trialState.remainingDaysAt(nowMillis)
+                            CompactTrialActivePill(
+                                remainingDays = remaining,
+                                onClick = {
+                                    adminTabName = AdminPanelTab.ACTIVATION.name
+                                    isAdminPanelOpen = true
                                 }
-                            },
-                            onSubmit = {
-                                if (displayName.trim().length < 2) {
-                                    showNameValidationError = true
-                                } else {
-                                    showNameValidationError = false
-                                    onSubmitDirectRequest(buildDraft())
-                                }
-                            },
-                            onBackToWaiting = if (serverActivation != null) {
-                                { isEditingRequest = false }
-                            } else null,
-                            onCheckDatabaseStatus = onCheckDatabaseStatus
+                            )
+                        }
+
+                        AuthHeroHeader(isWaitingScreen = false)
+
+                        RoleEntryModeSelector(
+                            selectedMode = entryMode,
+                            onModeSelected = { entryModeName = it.name }
                         )
+
+                        AnimatedContent(
+                            targetState = entryMode,
+                            transitionSpec = { fadeIn() togetherWith fadeOut() },
+                            label = "auth_entry_mode_switch"
+                        ) { currentMode ->
+                            when (currentMode) {
+                                EntryPortalMode.VIEWER -> {
+                                    ViewerEntryCard(
+                                        initialUrl = initialViewerUrl,
+                                        onOpenBroadcast = onOpenViewerBroadcast
+                                    )
+                                }
+
+                                EntryPortalMode.TEAM_LEADER -> {
+                                    TeamLeaderEntryCard(
+                                        initialHostOrCode = initialTeamLeaderHost,
+                                        isLoading = isJoiningTeamLeader,
+                                        errorMessage = teamLeaderError,
+                                        onJoinTeamLeader = onJoinTeamLeader
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
+                }
+            } else {
+                BackHandler {
+                    isAdminPanelOpen = false
+                }
+
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 600.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        AdminActivationTopHeader(
+                            onBack = { isAdminPanelOpen = false }
+                        )
+
+                        AdminPanelModeSelector(
+                            selectedTab = adminTab,
+                            onTabSelected = { adminTabName = it.name }
+                        )
+
+                        AnimatedContent(
+                            targetState = adminTab,
+                            transitionSpec = { fadeIn() togetherWith fadeOut() },
+                            label = "admin_panel_tab_switch"
+                        ) { currentTab ->
+                            when (currentTab) {
+                                AdminPanelTab.COMMITTEE -> {
+                                    CommitteeEntryCard(
+                                        isLoading = isJoiningCommittee,
+                                        errorMessage = committeeError,
+                                        onJoinCommittee = onJoinCommittee
+                                    )
+                                }
+
+                                AdminPanelTab.ACTIVATION -> {
+                                    AnimatedContent(
+                                        targetState = showWaitingScreen,
+                                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                        label = "auth_request_or_waiting"
+                                    ) { waitingMode ->
+                                        if (waitingMode && serverActivation != null) {
+                                            DedicatedWaitingApprovalView(
+                                                activation = serverActivation,
+                                                deviceSignatureKey = deviceSignatureKey,
+                                                isTrialActive = isTrialActive,
+                                                isTrialExpired = isTrialExpired,
+                                                trialRemainingDays = trialState.remainingDaysAt(nowMillis),
+                                                isLoading = isLoading,
+                                                isCheckingStatus = isCheckingStatus,
+                                                errorMessage = errorMessage,
+                                                statusInfoMessage = statusInfoMessage,
+                                                nowMillis = nowMillis,
+                                                onCheckDatabaseStatus = onCheckDatabaseStatus,
+                                                onShareRequest = {
+                                                    val reqDeviceKey = serverActivation.deviceSignatureKey.ifBlank { deviceSignatureKey }
+                                                    val shareText = formatRequestShareMessage(
+                                                        name = serverActivation.displayName,
+                                                        org = serverActivation.organizationName,
+                                                        role = serverActivation.requestedRole.titleAr,
+                                                        plan = "${serverActivation.requestedPlan.titleAr} (${serverActivation.requestedPlan.subtitleAr})",
+                                                        deviceKey = reqDeviceKey,
+                                                        note = serverActivation.note
+                                                    )
+                                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                        type = "text/plain"
+                                                        putExtra(Intent.EXTRA_TEXT, shareText)
+                                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    }
+                                                    try {
+                                                        context.startActivity(Intent.createChooser(sendIntent, "إرسال طلب التفعيل عبر"))
+                                                    } catch (_: Exception) {
+                                                        clipboardManager.setText(AnnotatedString(shareText))
+                                                        Toast.makeText(context, "تم نسخ تفاصيل الطلب إلى الحافظة", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                },
+                                                onCopyDeviceKey = {
+                                                    val key = serverActivation.deviceSignatureKey.ifBlank { deviceSignatureKey }
+                                                    if (key.isNotBlank()) {
+                                                        clipboardManager.setText(AnnotatedString(key))
+                                                        Toast.makeText(context, "تم نسخ مفتاح توقيع الجهاز", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                },
+                                                onResumeTrial = onResumeDirectTrial,
+                                                onStartTrial = {
+                                                    val role = serverActivation.requestedRole
+                                                        .takeIf { it in AccessRole.requestableRoles }
+                                                        ?: AccessRole.MANAGER
+                                                    onStartDirectTrial(role)
+                                                },
+                                                onEditRequest = {
+                                                    isEditingRequest = true
+                                                    onClearLocalRequest()
+                                                }
+                                            )
+                                        } else {
+                                            Column(
+                                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                DirectTrialBannerCard(
+                                                    trialState = trialState,
+                                                    isTrialActive = isTrialActive,
+                                                    isTrialExpired = isTrialExpired,
+                                                    selectedRole = selectedRole,
+                                                    isLoading = isLoading,
+                                                    nowMillis = nowMillis,
+                                                    onStartDirectTrial = { onStartDirectTrial(selectedRole) },
+                                                    onResumeDirectTrial = onResumeDirectTrial
+                                                )
+
+                                                ActivationRequestFormCard(
+                                                    isUpdate = serverActivation != null,
+                                                    selectedRole = selectedRole,
+                                                    onRoleSelected = { selectedRoleName = it.name },
+                                                    selectedPlan = selectedPlan,
+                                                    onPlanSelected = { selectedPlanName = it.name },
+                                                    displayName = displayName,
+                                                    onDisplayNameChange = {
+                                                        displayName = it.take(80)
+                                                        if (showNameValidationError && it.trim().length >= 2) {
+                                                            showNameValidationError = false
+                                                        }
+                                                    },
+                                                    showNameValidationError = showNameValidationError,
+                                                    organizationName = organizationName,
+                                                    onOrganizationNameChange = { organizationName = it.take(100) },
+                                                    emailInput = emailInput,
+                                                    onEmailChange = { emailInput = it.take(150) },
+                                                    note = note,
+                                                    onNoteChange = { note = it.take(300) },
+                                                    deviceSignatureKey = deviceSignatureKey,
+                                                    isLoading = isLoading,
+                                                    isCheckingStatus = isCheckingStatus,
+                                                    errorMessage = errorMessage,
+                                                    statusInfoMessage = statusInfoMessage,
+                                                    onCopyDeviceKey = {
+                                                        if (deviceSignatureKey.isNotBlank()) {
+                                                            clipboardManager.setText(AnnotatedString(deviceSignatureKey))
+                                                            Toast.makeText(context, "تم نسخ مفتاح الجهاز", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    },
+                                                    onSubmit = {
+                                                        if (displayName.trim().length < 2) {
+                                                            showNameValidationError = true
+                                                        } else {
+                                                            showNameValidationError = false
+                                                            onSubmitDirectRequest(buildDraft())
+                                                        }
+                                                    },
+                                                    onBackToWaiting = if (serverActivation != null) {
+                                                        { isEditingRequest = false }
+                                                    } else null,
+                                                    onCheckDatabaseStatus = onCheckDatabaseStatus
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
                     }
                 }
             }
+        }
+    }
+}
 
-            Spacer(modifier = Modifier.height(8.dp))
+@Composable
+private fun AuthTopAdminBar(
+    hasStatusBadge: Boolean,
+    onOpenAdminPanel: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            onClick = onOpenAdminPanel,
+            shape = CircleShape,
+            color = Color.White.copy(alpha = 0.14f),
+            border = BorderStroke(1.2.dp, GoldLuminous.copy(alpha = 0.72f)),
+            modifier = Modifier
+                .height(48.dp)
+                .testTag("auth_admin_activation_settings_button")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = "طلب التفعيل والإدارة",
+                    tint = GoldLuminous,
+                    modifier = Modifier.size(19.dp)
+                )
+                Text(
+                    text = "طلب التفعيل والإدارة",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                if (hasStatusBadge) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(GoldLuminous)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminActivationTopHeader(onBack: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = Color.White.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, GoldLuminous.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("admin_panel_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "العودة لبوابة الدخول",
+                    tint = Color.White
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "طلب التفعيل والإدارة",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Text(
+                    text = "التجربة المجانية • تفعيل المدير • لجنة التحكيم",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = GoldLuminous
+                )
+            }
+            Surface(
+                shape = CircleShape,
+                color = GoldLuminous.copy(alpha = 0.2f),
+                modifier = Modifier
+                    .padding(end = 6.dp)
+                    .size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.AdminPanelSettings,
+                        contentDescription = null,
+                        tint = GoldLuminous,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactActivationStatusPill(
+    activation: UserActivation,
+    deviceSignatureKey: String,
+    nowMillis: Long,
+    onClick: () -> Unit
+) {
+    val isMismatch = activation.status == ActivationStatus.APPROVED && !activation.isAllowedOnDevice(deviceSignatureKey)
+    val isExpired = activation.isExpiredAt(nowMillis)
+    val statusLabel = when {
+        isMismatch -> "الاشتراك مرتبط بجهاز آخر • عرض التفاصيل"
+        activation.status == ActivationStatus.REJECTED -> "تم رفض طلب التفعيل • اضغط للمراجعة"
+        activation.status == ActivationStatus.SUSPENDED -> "الاشتراك موقوف مؤقتاً • عرض التفاصيل"
+        isExpired -> "انتهت مدة الاشتراك • اضغط للتجديد"
+        else -> "لديك طلب تفعيل قيد المراجعة • متابعة الحالة"
+    }
+    val tint = if (isMismatch || isExpired || activation.status == ActivationStatus.REJECTED || activation.status == ActivationStatus.SUSPENDED) {
+        MaterialTheme.colorScheme.errorContainer
+    } else {
+        GoldLuminous.copy(alpha = 0.2f)
+    }
+    val contentTint = if (isMismatch || isExpired || activation.status == ActivationStatus.REJECTED || activation.status == ActivationStatus.SUSPENDED) {
+        MaterialTheme.colorScheme.onErrorContainer
+    } else {
+        GoldLuminous
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = tint,
+        border = BorderStroke(1.dp, contentTint.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("auth_compact_status_pill")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.HourglassTop,
+                contentDescription = null,
+                tint = contentTint,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = statusLabel,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = contentTint,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactTrialActivePill(
+    remainingDays: Int?,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = SuccessGreen.copy(alpha = 0.18f),
+        border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("auth_compact_trial_pill")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.AutoAwesome,
+                contentDescription = null,
+                tint = GoldLuminous,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "التجربة المجانية نشطة (متبقي ${remainingDays ?: 0} يوم) • اضغط للاستكمال",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }
@@ -352,15 +697,15 @@ fun AuthScreen(
 private fun AuthHeroHeader(isWaitingScreen: Boolean) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 4.dp)
+            .padding(top = 8.dp, bottom = 4.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Box(
                 modifier = Modifier
-                    .size(86.dp)
+                    .size(96.dp)
                     .clip(CircleShape)
                     .background(
                         Brush.radialGradient(
@@ -374,8 +719,8 @@ private fun AuthHeroHeader(isWaitingScreen: Boolean) {
             Surface(
                 shape = CircleShape,
                 color = GoldLuminous.copy(alpha = 0.16f),
-                border = BorderStroke(2.dp, GoldLuminous.copy(alpha = 0.78f)),
-                modifier = Modifier.size(70.dp)
+                border = BorderStroke(2.dp, GoldLuminous.copy(alpha = 0.82f)),
+                modifier = Modifier.size(78.dp)
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_ramadan_banner),
@@ -405,12 +750,12 @@ private fun AuthHeroHeader(isWaitingScreen: Boolean) {
                 text = if (isWaitingScreen) {
                     "متابعة حالة طلب التفعيل من قاعدة البيانات"
                 } else {
-                    "بوابة التفعيل المباشر • بدون تسجيل دخول مسبق"
+                    "بوابة المشاهدة والفرق • اتصال مباشر وسريع"
                 },
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = GoldLuminous,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
             )
         }
     }
@@ -778,13 +1123,12 @@ private fun ActivationRequestFormCard(
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(
-                            onClick = onCopyDeviceKey,
-                            modifier = Modifier.size(32.dp)
+                            onClick = onCopyDeviceKey
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.ContentCopy,
                                 contentDescription = "نسخ مفتاح الجهاز",
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }

@@ -107,7 +107,8 @@ fun SessionWizardScreen(
             getSettings = it.useCases.getSettings,
             auditRepository = it.repositories.auditRepository,
             submitSection4Round = it.useCases.submitSection4Round,
-            submitSection6Custom = it.useCases.submitSection6Custom
+            submitSection6Custom = it.useCases.submitSection6Custom,
+            teamRepository = it.repositories.teamRepository
         )
     }
 ) {
@@ -202,6 +203,54 @@ fun SessionWizardScreen(
             when (event) {
                 is WizardEvent.Error -> snackbarHostState.showSnackbar(event.message)
                 is WizardEvent.Info -> snackbarHostState.showSnackbar(event.message)
+            }
+        }
+    }
+
+    LaunchedEffect(app) {
+        val bus = app?.container?.committeeActionBus ?: return@LaunchedEffect
+        bus.collect { action ->
+            when (action.type) {
+                com.example.domain.model.CommitteeActionType.REVEAL_ANSWER -> {
+                    showAudienceAnswer = true
+                    snackbarHostState.showSnackbar("لجنة التحكيم (${action.memberName}): كشف الإجابة")
+                }
+                com.example.domain.model.CommitteeActionType.HIDE_ANSWER -> {
+                    showAudienceAnswer = false
+                    snackbarHostState.showSnackbar("لجنة التحكيم (${action.memberName}): إخفاء الإجابة")
+                }
+                com.example.domain.model.CommitteeActionType.TIMER_START -> {
+                    timerRunning = true
+                }
+                com.example.domain.model.CommitteeActionType.TIMER_PAUSE -> {
+                    timerRunning = false
+                }
+                com.example.domain.model.CommitteeActionType.TIMER_RESET -> {
+                    timerRunning = false
+                    timerSecondsLeft = state.defaultTimerSeconds
+                }
+                com.example.domain.model.CommitteeActionType.NEXT_QUESTION -> {
+                    showAudienceAnswer = false
+                    viewModel.nextSection()
+                }
+                com.example.domain.model.CommitteeActionType.PREV_QUESTION -> {
+                    showAudienceAnswer = false
+                    viewModel.previousSection()
+                }
+                com.example.domain.model.CommitteeActionType.SWITCH_TEAM -> {
+                    if (action.targetTeamName.isNotBlank()) {
+                        viewModel.switchActiveTeamByName(action.targetTeamName)
+                    }
+                }
+                com.example.domain.model.CommitteeActionType.SCORE_ADJUST -> {
+                    if (action.targetTeamName.isNotBlank() && action.pointsDelta != 0) {
+                        viewModel.adjustTeamScoreByCommittee(
+                            teamName = action.targetTeamName,
+                            pointsDelta = action.pointsDelta,
+                            memberName = action.memberName
+                        )
+                    }
+                }
             }
         }
     }

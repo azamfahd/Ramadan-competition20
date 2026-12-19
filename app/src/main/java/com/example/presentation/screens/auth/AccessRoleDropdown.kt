@@ -20,9 +20,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -234,7 +236,9 @@ fun AccessRoleDropdownButton(
 
 private fun roleIcon(role: AccessRole): ImageVector = when (role) {
     AccessRole.OWNER, AccessRole.MANAGER -> Icons.Filled.AdminPanelSettings
+    AccessRole.COMMITTEE_MEMBER -> Icons.Filled.Gavel
     AccessRole.TEAM_LEADER -> Icons.Filled.Groups
     AccessRole.CONTESTANT -> Icons.Filled.EmojiEvents
+    AccessRole.VIEWER -> Icons.Filled.Tv
     AccessRole.NONE -> Icons.Filled.Person
 }

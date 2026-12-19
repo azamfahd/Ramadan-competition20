@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>المسابقة الرمضانية — البث المباشر للمشاهدين</title>
+  <style>
+    * { box-sizing: border-box; font-family: 'Cairo', system-ui, -apple-system, 'Segoe UI', Tahoma, sans-serif; }
+    body {
+      margin: 0; min-height: 100vh;
+      background: radial-gradient(circle at top, #0d5c43 0%, #06281d 85%);
+      color: #f8faf9; padding: 20px; display: flex; flex-direction: column; gap: 16px;
+    }
+    .container { width: 100%; max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+    .card {
+      background: rgba(255,255,255,0.09); border: 1px solid rgba(230,194,90,0.4);
+      border-radius: 20px; padding: 20px; backdrop-filter: blur(10px);
+    }
+    .header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    .title { font-size: 26px; font-weight: 800; color: #e6c25a; }
+    .sub { font-size: 15px; color: #d1fae5; margin-top: 4px; }
+    .timer {
+      font-size: 26px; font-weight: 900; padding: 8px 18px; border-radius: 14px;
+      background: #b5850b; color: #fff; min-width: 96px; text-align: center;
+    }
+    .timer.danger { background: #c62828; }
+    .scores { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+    .team { text-align: center; border-radius: 18px; padding: 16px; background: rgba(255,255,255,0.08); border: 2px solid rgba(255,255,255,0.16); }
+    .team.active { border-color: #e6c25a; background: rgba(230,194,90,0.18); }
+    .team-name { font-size: 20px; font-weight: 700; }
+    .team-pts { font-size: 40px; font-weight: 900; color: #e6c25a; }
+    .question-box {
+      background: #fffdf9; color: #1a1e1c; border-radius: 22px; padding: 28px;
+      text-align: center; box-shadow: 0 18px 40px rgba(0,0,0,0.3);
+    }
+    .q-text { font-size: 28px; font-weight: 800; line-height: 1.5; margin: 12px 0; }
+    .options { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 14px; }
+    @media (max-width: 640px) { .options, .scores { grid-template-columns: 1fr; } }
+    .opt { background: #f1eae0; border: 1px solid #dad1c2; border-radius: 12px; padding: 12px 16px; font-weight: 700; text-align: right; }
+    .answer { margin-top: 14px; background: #dcfce7; border: 2px solid #1b8a5a; color: #052e21; border-radius: 14px; padding: 14px; font-size: 22px; font-weight: 800; }
+    .waiting { text-align: center; padding: 48px 24px; }
+    .waiting h2 { color: #e6c25a; font-size: 28px; margin: 12px 0; }
+    .btn {
+      display: inline-block; margin-top: 16px; background: #e6c25a; color: #08462f;
+      padding: 12px 22px; border-radius: 12px; text-decoration: none; font-weight: 800;
+    }
+    .input-row { display: flex; gap: 10px; flex-wrap: wrap; }
+    input {
+      flex: 1; min-width: 200px; padding: 12px 14px; border-radius: 12px;
+      border: 1px solid rgba(255,255,255,0.3); background: rgba(0,0,0,0.25); color: #fff; font-size: 16px;
+    }
+    button {
+      padding: 12px 22px; border-radius: 12px; border: none; background: #e6c25a;
+      color: #08462f; font-weight: 800; font-size: 15px; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div id="roomPicker" class="card" style="display:none">
+      <div class="title">مشاهدة البث المباشر — المسابقة الرمضانية</div>
+      <p class="sub">أدخل معرف قاعدة البيانات (مثال: RQ-7K4M-9X2P) أو افتح الرابط المرسل من مدير المسابقة.</p>
+      <div class="input-row">
+        <input id="roomInput" placeholder="RQ-XXXX-XXXX" />
+        <button onclick="openRoom()">دخول للبث</button>
+      </div>
+    </div>
+
+    <div id="liveHeader" class="card header" style="display:none">
+      <div>
+        <div id="compName" class="title">المسابقة الرمضانية</div>
+        <div id="daySec" class="sub">بانتظار بدء البث</div>
+      </div>
+      <div id="timer" class="timer">--</div>
+    </div>
+
+    <div id="waitingCard" class="card waiting" style="display:none">
+      <div style="font-size:48px">⏳</div>
+      <h2>البث لم يتم بعد</h2>
+      <p class="sub">بانتظار تشغيل مدير المسابقة للبث المباشر. يتم التحديث تلقائياً كل ثانيتين.</p>
+      <a id="openInApp" class="btn" href="#">فتح داخل التطبيق</a>
+    </div>
+
+    <div id="scores" class="scores" style="display:none"></div>
+
+    <div id="questionCard" class="question-box" style="display:none">
+      <div id="hints"></div>
+      <div id="qText" class="q-text"></div>
+      <div id="options" class="options"></div>
+      <div id="answerBox" class="answer" style="display:none"></div>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const roomId = (params.get('room') || '').trim().toUpperCase();
+    const token = (params.get('token') || '').trim();
+    const DB_ID = 'ramadanquizrmdnqz';
+    const PROJECT_ID = params.get('project') || '';
+
+    function openRoom() {
+      const val = document.getElementById('roomInput').value.trim().toUpperCase();
+      if (!val) return;
+      window.location.search = '?room=' + encodeURIComponent(val) + (token ? '&token=' + encodeURIComponent(token) : '');
+    }
+
+    if (!roomId) {
+      document.getElementById('roomPicker').style.display = 'block';
+    } else {
+      document.getElementById('liveHeader').style.display = 'flex';
+      document.getElementById('waitingCard').style.display = 'block';
+      document.getElementById('openInApp').href =
+        'ramadanquiz://watch?room=' + encodeURIComponent(roomId) + (token ? '&token=' + encodeURIComponent(token) : '');
+      poll();
+      setInterval(poll, 2200);
+    }
+
+    function readVal(field) {
+      if (!field) return '';
+      if ('stringValue' in field) return field.stringValue;
+      if ('integerValue' in field) return parseInt(field.integerValue, 10);
+      if ('booleanValue' in field) return field.booleanValue;
+      if ('arrayValue' in field) return (field.arrayValue.values || []).map(readVal);
+      if ('mapValue' in field) {
+        const out = {};
+        const fields = field.mapValue.fields || {};
+        Object.keys(fields).forEach(k => out[k] = readVal(fields[k]));
+        return out;
+      }
+      return '';
+    }
+
+    async function poll() {
+      if (!PROJECT_ID) {
+        document.getElementById('daySec').textContent = 'معرف الغرفة: ' + roomId + ' • جاهز للفتح عبر التطبيق';
+        return;
+      }
+      try {
+        const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/${DB_ID}/documents/competition_rooms/${encodeURIComponent(roomId)}/live_state/current`;
+        const res = await fetch(url);
+        if (!res.ok) {
+          showWaiting('المسابقة الرمضانية', 'البث لم يتم بعد');
+          return;
+        }
+        const doc = await res.json();
+        const f = doc.fields || {};
+        const isLive = readVal(f.isLive) === true;
+        const comp = readVal(f.competitionName) || 'المسابقة الرمضانية';
+        document.getElementById('compName').textContent = comp;
+        if (!isLive) {
+          showWaiting(comp, 'غير متصل حالياً');
+          return;
+        }
+        document.getElementById('waitingCard').style.display = 'none';
+        document.getElementById('scores').style.display = 'grid';
+        document.getElementById('questionCard').style.display = 'block';
+        document.getElementById('daySec').textContent =
+          'اليوم ' + (readVal(f.dayId) || 1) + ' • الفقرة ' + (readVal(f.sectionNumber) || 1) + ': ' + (readVal(f.sectionName) || '');
+        const sec = readVal(f.timerSecondsLeft) || 0;
+        const tEl = document.getElementById('timer');
+        tEl.textContent = sec + ' ث';
+        tEl.className = 'timer' + (sec > 0 && sec <= 5 ? ' danger' : '');
+
+        const activeTeam = readVal(f.activeTeamName) || '';
+        const teams = readVal(f.teams) || [];
+        const scoresEl = document.getElementById('scores');
+        scoresEl.innerHTML = '';
+        teams.slice(0, 2).forEach(t => {
+          const d = document.createElement('div');
+          d.className = 'team' + (activeTeam === t.name ? ' active' : '');
+          const n = document.createElement('div'); n.className = 'team-name'; n.textContent = t.name || '';
+          const p = document.createElement('div'); p.className = 'team-pts'; p.textContent = t.totalPoints || 0;
+          d.appendChild(n); d.appendChild(p); scoresEl.appendChild(d);
+        });
+
+        document.getElementById('qText').textContent = readVal(f.questionText) || 'بانتظار عرض السؤال التالي...';
+        const optsEl = document.getElementById('options');
+        optsEl.innerHTML = '';
+        (readVal(f.options) || []).forEach((o, i) => {
+          const div = document.createElement('div');
+          div.className = 'opt';
+          div.textContent = (i + 1) + ') ' + o;
+          optsEl.appendChild(div);
+        });
+        const showAns = readVal(f.showAnswer) === true;
+        const ans = readVal(f.revealedAnswer) || '';
+        const ansBox = document.getElementById('answerBox');
+        if (showAns && ans) {
+          ansBox.style.display = 'block';
+          ansBox.textContent = 'الإجابة الصحيحة: ' + ans;
+        } else {
+          ansBox.style.display = 'none';
+        }
+      } catch (_) {
+        showWaiting('المسابقة الرمضانية', 'جارٍ إعادة الاتصال...');
+      }
+    }
+
+    function showWaiting(comp, sub) {
+      document.getElementById('compName').textContent = comp;
+      document.getElementById('daySec').textContent = sub;
+      document.getElementById('timer').textContent = '--';
+      document.getElementById('waitingCard').style.display = 'block';
+      document.getElementById('scores').style.display = 'none';
+      document.getElementById('questionCard').style.display = 'none';
+    }
+  </script>
+</body>
+</html>

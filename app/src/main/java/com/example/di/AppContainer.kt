@@ -8,7 +8,9 @@ import com.example.data.network.LanSessionManager
 import com.example.data.preferences.LocalTrialManager
 import com.example.data.repository.ActivationRepository
 import com.example.presentation.screens.display.AudienceDisplayStateHolder
+import com.example.domain.model.CommitteeAction
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.MutableSharedFlow
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -17,6 +19,7 @@ class AppContainer(context: Context) {
     val repositories = RepositoryModule(appContext, databaseModule.database, dataStoreModule.settingsDataStore)
     val useCases = UseCaseModule(repositories)
     val audienceDisplayHolder = AudienceDisplayStateHolder()
+    val committeeActionBus = MutableSharedFlow<CommitteeAction>(extraBufferCapacity = 32)
     private val quizAudioPlayerLazy = lazy { QuizAudioPlayer() }
     val quizAudioPlayer: QuizAudioPlayer by quizAudioPlayerLazy
     val localTrialManager: LocalTrialManager by lazy { LocalTrialManager(appContext) }
@@ -50,6 +53,14 @@ class AppContainer(context: Context) {
         com.example.data.preferences.LocalCloudBackupPrefs(appContext)
     }
 
+    val localBroadcastRoomPrefs: com.example.data.preferences.LocalBroadcastRoomPrefs by lazy {
+        com.example.data.preferences.LocalBroadcastRoomPrefs(appContext)
+    }
+
+    val competitionRoomRepository: com.example.data.repository.CompetitionRoomRepository by lazy {
+        com.example.data.repository.CompetitionRoomRepository(db = firestore)
+    }
+
     val cloudBackupRepository: com.example.data.repository.CloudBackupRepository by lazy {
         com.example.data.repository.CloudBackupRepository(
             db = firestore,
@@ -70,6 +81,10 @@ class AppContainer(context: Context) {
     val lanSessionManager: LanSessionManager by lanSessionManagerLazy
 
     val lanClientRepository: LanClientRepository by lazy { LanClientRepository() }
+
+    val lanCommitteeClient: com.example.data.network.LanCommitteeClient by lazy {
+        com.example.data.network.LanCommitteeClient()
+    }
 
     fun releaseActiveResources() {
         if (lanSessionManagerLazy.isInitialized()) {

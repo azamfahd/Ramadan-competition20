@@ -1,5 +1,6 @@
 package com.example.presentation.screens.display
 
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,74 +16,88 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.di.appViewModel
+import com.example.RamadanQuizApp
+import com.example.data.network.LanSessionManager
 import com.example.presentation.common.components.AppTopBar
-import com.example.presentation.common.components.parseHexColor
+import com.example.presentation.common.components.ScreenGuideCard
 import com.example.presentation.theme.ErrorCrimson
 import com.example.presentation.theme.SuccessGreen
+import kotlinx.coroutines.launch
 
 @Composable
 fun TeamClientScreen(
     onBackClick: () -> Unit,
-    viewModel: TeamClientViewModel = appViewModel {
-        TeamClientViewModel(repository = it.lanClientRepository)
-    }
+    sessionManager: LanSessionManager? = (LocalContext.current.applicationContext as? RamadanQuizApp)?.container?.lanSessionManager
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    fun copyAndNotify(label: String, text: String) {
+        clipboard.setText(AnnotatedString(text))
+        scope.launch {
+            snackbarHostState.showSnackbar("تم نسخ $label")
+        }
+    }
 
     Scaffold(
         topBar = {
             AppTopBar(
-                title = if (state.isJoined) {
-                    state.joinedTeamName ?: "وحدة رئيس الفريق"
-                } else {
-                    "الانضمام كرئيس فريق (LAN)"
-                },
+                title = "وضع رئيس الفريق",
                 onBack = onBackClick,
                 actions = {
-                    if (state.isJoined) {
-                        TextButton(
-                            onClick = viewModel::disconnect,
-                            modifier = Modifier.testTag("team_client_disconnect_button")
+                    if (sessionManager != null) {
+                        IconButton(
+                            onClick = { sessionManager.refreshLocalIp() },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("team_mode_refresh_ip_button")
                         ) {
-                            Text("خروج")
+                            Icon(Icons.Filled.Refresh, contentDescription = "تحديث عنوان الشبكة")
                         }
                     }
                 }
             )
-        }
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
         Box(
             modifier = Modifier
@@ -90,344 +105,389 @@ fun TeamClientScreen(
                 .padding(padding),
             contentAlignment = Alignment.TopCenter
         ) {
+            if (sessionManager == null) {
+                Text("تعذر تهيئة خدمة الشبكة المحلية لرؤساء الفرق")
+                return@Box
+            }
+
+            val status by sessionManager.status.collectAsStateWithLifecycle()
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 680.dp),
+                    .widthIn(max = 720.dp),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                if (!state.errorMessage.isNullOrBlank()) {
-                    item {
-                        Surface(
-                            color = ErrorCrimson.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, ErrorCrimson),
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = state.errorMessage ?: "",
-                                color = ErrorCrimson,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        }
-                    }
+                item {
+                    ScreenGuideCard(
+                        title = "إدارة رؤساء الفرق وجرس السرعة",
+                        summary = "من هنا يشغّل المدير البث المحلي ويولّد رمز الدخول (LB-...) وينشئ اسم وكلمة مرور رئيس كل فريق، ويتابع جرس السرعة والأجهزة المتصلة.",
+                        bullets = listOf(
+                            "1) شغّل البث المحلي لتوليد الرمز (LB-...).",
+                            "2) أنشئ بيانات رئيس الفريق الأول والثاني وشارك البطاقة معهما.",
+                            "3) يدخل كل رئيس فريق من تبويبة (رئيس الفريق) في بوابة الدخول أو عبر رابط المتصفح."
+                        )
+                    )
                 }
 
-                if (!state.statusMessage.isNullOrBlank()) {
-                    item {
-                        Surface(
-                            color = SuccessGreen.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.5f)),
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth()
+                // Quick Local Broadcast Toggle Card for Team Leaders
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (status.isRunning) {
+                                SuccessGreen.copy(alpha = 0.08f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            }
+                        ),
+                        border = BorderStroke(
+                            1.dp,
+                            if (status.isRunning) SuccessGreen.copy(alpha = 0.5f)
+                            else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text(
-                                text = state.statusMessage ?: "",
-                                color = SuccessGreen,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        }
-                    }
-                }
-
-                if (!state.isJoined) {
-                    item {
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(Icons.Filled.Wifi, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    Text(
-                                        text = "الاتصال بجهاز إدارة المسابقة",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
+                                    Icon(
+                                        imageVector = Icons.Filled.Wifi,
+                                        contentDescription = null,
+                                        tint = if (status.isRunning) SuccessGreen else MaterialTheme.colorScheme.primary
                                     )
-                                }
-
-                                OutlinedTextField(
-                                    value = state.hostAddress,
-                                    onValueChange = viewModel::setHostAddress,
-                                    label = { Text("عنوان الخادم (مثال: 192.168.43.1:8080)") },
-                                    singleLine = true,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("team_client_host_input")
-                                )
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    OutlinedTextField(
-                                        value = state.pinCode,
-                                        onValueChange = viewModel::setPinCode,
-                                        label = { Text("رمز الجلسة (PIN)") },
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("team_client_pin_input")
-                                    )
-                                    OutlinedButton(
-                                        onClick = viewModel::discoverHostAndTeams,
-                                        enabled = !state.isBusy,
-                                        modifier = Modifier
-                                            .height(56.dp)
-                                            .testTag("team_client_fetch_teams_button")
-                                    ) {
-                                        Icon(Icons.Filled.Search, contentDescription = null)
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("جلب الفرق")
+                                    Column {
+                                        Text(
+                                            text = if (status.isRunning) "نقطة البث المحلي نشطة" else "نقطة البث المحلي متوقفة",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "تشغّل الاتصال المحلي للفرق وتولّد الرمز (LB-...) تلقائياً",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
+                                Surface(
+                                    shape = MaterialTheme.shapes.small,
+                                    color = if (status.isRunning) SuccessGreen else MaterialTheme.colorScheme.outlineVariant
+                                ) {
+                                    Text(
+                                        text = if (status.isRunning) "متصل" else "متوقف",
+                                        color = if (status.isRunning) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
 
-                                OutlinedTextField(
-                                    value = state.deviceName,
-                                    onValueChange = viewModel::setDeviceName,
-                                    label = { Text("اسم الجهاز") },
-                                    singleLine = true,
+                            if (!status.errorMessage.isNullOrBlank()) {
+                                Surface(
+                                    color = ErrorCrimson.copy(alpha = 0.12f),
+                                    shape = MaterialTheme.shapes.small,
                                     modifier = Modifier.fillMaxWidth()
-                                )
-
-                                if (state.availableTeams.isNotEmpty()) {
+                                ) {
                                     Text(
-                                        text = "اختر فريقك:",
-                                        style = MaterialTheme.typography.labelLarge
+                                        text = status.errorMessage ?: "",
+                                        color = ErrorCrimson,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.padding(10.dp)
                                     )
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        state.availableTeams.forEach { team ->
-                                            val selected = state.selectedTeamId == team.id
-                                            Surface(
-                                                shape = MaterialTheme.shapes.medium,
-                                                border = BorderStroke(
-                                                    if (selected) 2.dp else 1.dp,
-                                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                                                ),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .selectable(
-                                                        selected = selected,
-                                                        onClick = { viewModel.selectTeam(team.id) },
-                                                        role = Role.RadioButton
-                                                    )
-                                                    .testTag("team_client_pick_team_${team.id}")
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(12.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    RadioButton(selected = selected, onClick = null)
-                                                    Text(team.name, fontWeight = FontWeight.Bold)
-                                                }
-                                            }
-                                        }
-                                    }
                                 }
+                            }
 
-                                Button(
-                                    onClick = viewModel::joinSession,
-                                    enabled = !state.isBusy && state.availableTeams.isNotEmpty(),
+                            Button(
+                                onClick = {
+                                    if (status.isRunning) {
+                                        sessionManager.stopServer()
+                                    } else {
+                                        sessionManager.startServer()
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (status.isRunning) ErrorCrimson else MaterialTheme.colorScheme.primary
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("team_mode_toggle_server_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (status.isRunning) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                    contentDescription = null
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (status.isRunning) "إيقاف البث المحلي" else "تشغيل البث المحلي وتوليد الرمز")
+                            }
+                        }
+                    }
+                }
+
+                // Team 1 & Team 2 Leader Accounts Card
+                item {
+                    val liveTeams = remember(context) {
+                        (context.applicationContext as? RamadanQuizApp)?.container?.audienceDisplayHolder?.snapshot?.value?.teams.orEmpty()
+                    }
+                    TeamLeadersManagerCard(
+                        localBroadcastCode = status.localBroadcastCode,
+                        localBaseUrl = status.baseUrl,
+                        isServerRunning = status.isRunning,
+                        defaultTeam1Name = liveTeams.getOrNull(0)?.name.orEmpty().ifBlank { "الفريق الأول" },
+                        defaultTeam2Name = liveTeams.getOrNull(1)?.name.orEmpty().ifBlank { "الفريق الثاني" },
+                        onMessage = { msg ->
+                            scope.launch {
+                                snackbarHostState.showSnackbar(msg)
+                            }
+                        }
+                    )
+                }
+
+                // Optional Browser PIN & Team URL Card
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "رمز الجلسة (PIN) لدخول الفرق عبر المتصفح",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = status.pinCode,
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { sessionManager.regeneratePin() },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("lan_regenerate_pin_button")
+                                ) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("تجديد الرمز")
+                                }
+                            }
+
+                            if (status.isRunning) {
+                                status.teamUrl?.let { url ->
+                                    LocalUrlCopyRow(
+                                        icon = Icons.Filled.Devices,
+                                        title = "رابط متصفح هواتف رؤساء الفرق",
+                                        url = url,
+                                        testTag = "lan_copy_team_url_button",
+                                        onCopy = { copyAndNotify("رابط رئيس الفريق", url) }
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val text = buildString {
+                                            appendLine("🏆 دخول رؤساء الفرق — المسابقة الرمضانية")
+                                            status.localBroadcastCode?.let { appendLine("رمز البث المحلي للتطبيق: $it") }
+                                            status.teamUrl?.let { appendLine("رابط متصفح رؤساء الفرق: $it") }
+                                            appendLine("رمز الجلسة (PIN): ${status.pinCode}")
+                                        }
+                                        val intent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, text)
+                                        }
+                                        runCatching {
+                                            context.startActivity(Intent.createChooser(intent, "مشاركة بيانات رؤساء الفرق"))
+                                        }.onFailure {
+                                            copyAndNotify("بيانات رؤساء الفرق", text)
+                                        }
+                                    },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(52.dp)
-                                        .testTag("team_client_join_button")
+                                        .height(48.dp)
+                                        .testTag("team_mode_share_links_button")
                                 ) {
-                                    Text("دخول رئيس الفريق")
+                                    Icon(Icons.Filled.Share, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("مشاركة رابط ورمز الفرق")
+                                }
+                            } else {
+                                Text(
+                                    text = "شغّل البث المحلي بالأعلى لإظهار رابط متصفح هواتف رؤساء الفرق.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Live Buzzer Queue Card
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Filled.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                                    Text("جرس السرعة المباشر", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = { sessionManager.resetQuestionRound() },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("lan_reset_buzzer_button")
+                                ) {
+                                    Text("تصفير الجرس")
+                                }
+                            }
+
+                            val winner = status.buzzerWinner
+                            if (winner == null) {
+                                Text(
+                                    text = "الجرس جاهز — بانتظار ضغط أحد رؤساء الفرق.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Surface(
+                                    color = SuccessGreen.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, SuccessGreen),
+                                    shape = MaterialTheme.shapes.medium,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "الأسرع: ${winner.teamName}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = SuccessGreen,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                                status.buzzerQueue.drop(1).forEachIndexed { idx, press ->
+                                    Text(
+                                        text = "${idx + 2}. ${press.teamName} (+${press.deltaMs} مللي ثانية)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            if (status.teamSubmissions.isNotEmpty()) {
+                                Text(
+                                    text = "الإجابات المستلمة من الفرق:",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                                status.teamSubmissions.values.forEach { sub ->
+                                    Surface(
+                                        shape = MaterialTheme.shapes.small,
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "${sub.teamName}: ${sub.answerText}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                }
+
+                // Connected Team Leader Devices
+                item {
+                    Text(
+                        text = "أجهزة رؤساء الفرق المتصلة (${status.connectedClients.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (status.connectedClients.isEmpty()) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "لم ينضم أي رئيس فريق بعد. اطلب من رئيس كل فريق الدخول عبر تبويبة (رئيس الفريق) من بوابة الدخول أو عبر رابط المتصفح.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
                 } else {
-                    val snap = state.snapshot
-                    val myTeamId = state.selectedTeamId
-                    val hasPressed = myTeamId != null && snap?.pressedTeamIds?.contains(myTeamId) == true
-                    val isWinner = myTeamId != null && snap?.buzzerWinnerTeamId == myTeamId
-
-                    if (snap != null) {
-                        item {
+                    items(
+                        items = status.connectedClients,
+                        key = { "${it.teamId}_${it.deviceName}_${it.joinedAtMs}" }
+                    ) { client ->
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                snap.teams.take(2).forEach { team ->
-                                    val accent = parseHexColor(team.color, MaterialTheme.colorScheme.primary)
-                                    Card(
-                                        modifier = Modifier.weight(1f),
-                                        border = BorderStroke(1.5.dp, accent)
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(12.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally
-                                        ) {
-                                            Text(team.name, color = accent, fontWeight = FontWeight.Bold)
-                                            Text(
-                                                text = "${team.totalPoints}",
-                                                style = MaterialTheme.typography.headlineMedium,
-                                                fontWeight = FontWeight.ExtraBold
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        item {
-                            Card(modifier = Modifier.fillMaxWidth()) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "اليوم ${snap.dayId} • ${snap.sectionName}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Surface(
-                                            shape = MaterialTheme.shapes.small,
-                                            color = if (snap.timerSecondsLeft in 1..5) ErrorCrimson else MaterialTheme.colorScheme.secondaryContainer
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Icon(Icons.Filled.Timer, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Text("${snap.timerSecondsLeft} ث", fontWeight = FontWeight.Bold)
-                                            }
-                                        }
-                                    }
-
-                                    if (!snap.surahHint.isNullOrBlank()) {
-                                        Text(
-                                            text = snap.surahHint,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.secondary
-                                        )
-                                    }
-                                    if (!snap.requiredLetter.isNullOrBlank()) {
-                                        Text(
-                                            text = "الحرف المطلوب: ${snap.requiredLetter}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.tertiary
-                                        )
-                                    }
-
-                                    Text(
-                                        text = snap.questionText ?: "بانتظار عرض السؤال من المنظم...",
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-
-                                    if (snap.showAnswer && !snap.revealedAnswer.isNullOrBlank()) {
-                                        Surface(
-                                            color = SuccessGreen.copy(alpha = 0.14f),
-                                            shape = MaterialTheme.shapes.small,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text(
-                                                text = "الإجابة الصحيحة: ${snap.revealedAnswer}",
-                                                color = SuccessGreen,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(10.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Speed Buzzer Button
-                        item {
-                            val buzzerColor = when {
-                                isWinner -> SuccessGreen
-                                hasPressed -> MaterialTheme.colorScheme.secondary
-                                else -> MaterialTheme.colorScheme.primary
-                            }
-                            Button(
-                                onClick = viewModel::pressBuzzer,
-                                enabled = !hasPressed,
-                                colors = ButtonDefaults.buttonColors(containerColor = buzzerColor),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(82.dp)
-                                    .testTag("team_client_buzzer_button")
+                                    .padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(28.dp))
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    text = when {
-                                        isWinner -> "فريقك الأسرع!"
-                                        hasPressed -> "تم تسجيل ضغط فريقك"
-                                        !snap.buzzerWinnerName.isNullOrBlank() -> "ضغط الجرس (الأسبق: ${snap.buzzerWinnerName})"
-                                        else -> "اضغط جرس السرعة الآن!"
-                                    },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
-
-                        // MCQ Quick Answer Buttons OR Text Answer Input
-                        item {
-                            Card(modifier = Modifier.fillMaxWidth()) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                Column {
+                                    Text(client.teamName, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = client.deviceName,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Surface(
+                                    color = SuccessGreen.copy(alpha = 0.14f),
+                                    shape = MaterialTheme.shapes.small
                                 ) {
                                     Text(
-                                        text = "إرسال إجابة الفريق",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
+                                        text = "متصل",
+                                        color = SuccessGreen,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
-                                    if (snap.options.isNotEmpty()) {
-                                        snap.options.forEachIndexed { idx, opt ->
-                                            OutlinedButton(
-                                                onClick = { viewModel.submitAnswer(opt, idx) },
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(50.dp)
-                                                    .testTag("team_client_option_$idx")
-                                            ) {
-                                                Text("${idx + 1}. $opt", fontWeight = FontWeight.SemiBold)
-                                            }
-                                        }
-                                    }
-                                    OutlinedTextField(
-                                        value = state.answerDraft,
-                                        onValueChange = viewModel::setAnswerDraft,
-                                        label = { Text("اكتب إجابة الفريق") },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("team_client_answer_input")
-                                    )
-                                    Button(
-                                        onClick = { viewModel.submitAnswer(state.answerDraft) },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("team_client_submit_answer_button")
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("إرسال الإجابة")
-                                    }
                                 }
                             }
                         }

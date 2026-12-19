@@ -314,9 +314,10 @@ fun CompetitionGuideScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                             }
-                            Text("• مدير المسابقة: يتحكم في طرح الأسئلة والوقت وتقييم الإجابات، وتُبث النتائج لحظياً.", style = MaterialTheme.typography.bodySmall)
-                            Text("• شاشة الجمهور والتلفاز (TV): تفتح رابط التلفاز على نفس شبكة Wi-Fi لعرض السؤال والعد التنازلي والنتائج بدون إظهار الإجابة قبل الكشف.", style = MaterialTheme.typography.bodySmall)
-                            Text("• هواتف المتسابقين ورؤساء الفرق: تنضم برمز PIN عبر رابط الفرق لإرسال جرس السرعة والإجابات مباشرة.", style = MaterialTheme.typography.bodySmall)
+                            Text("• مدير المسابقة: يتحكم في طرح الأسئلة والوقت وتقييم الإجابات، وتُبث النتائج لحظياً عبر الإنترنت أو Wi-Fi.", style = MaterialTheme.typography.bodySmall)
+                            Text("• البث للمشاهدين والتلفاز (TV): من قسم (البث المحلي والمباشر) يفتح المشاهدون رابط التلفاز أو يلصقون رمز البث المحلي (LB-...) في تبويبة (مشاهد البث).", style = MaterialTheme.typography.bodySmall)
+                            Text("• رؤساء الفرق: يُنشئ المدير حساباتهم وكلمات مرورهم في قسم (وضع رئيس الفريق)، ويدخلون من تبويبة (رئيس الفريق) في بوابة الدخول الرئيسية لإرسال الجرس والإجابات.", style = MaterialTheme.typography.bodySmall)
+                            Text("• لجنة التحكيم (اختياري): تُدار من تبويبة (لجنة التحكيم) في قسم البث، ويدخل العضو عبر زر (طلب التفعيل والإدارة) بالأعلى.", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }

@@ -16,6 +16,7 @@ import com.example.domain.model.SectionParticipationMode
 import com.example.domain.model.SessionAnswer
 import com.example.domain.model.Team
 import com.example.domain.repository.AuditRepository
+import com.example.domain.repository.TeamRepository
 import com.example.domain.scoring.ScoringRules
 import com.example.domain.usecase.axis.GetAxesUseCase
 import com.example.domain.usecase.contestant.GetContestantsUseCase
@@ -81,7 +82,8 @@ class SessionWizardViewModel(
     getSettings: GetSettingsUseCase? = null,
     private val auditRepository: AuditRepository? = null,
     private val submitSection4Round: SubmitSection4RoundUseCase? = null,
-    private val submitSection6Custom: SubmitSection6CustomResultUseCase? = null
+    private val submitSection6Custom: SubmitSection6CustomResultUseCase? = null,
+    private val teamRepository: TeamRepository? = null
 ) : ViewModel() {
 
     private data class LocalControls(
@@ -1116,6 +1118,67 @@ class SessionWizardViewModel(
             if (next <= 9) {
                 advanceToSection(next)
                 return
+            }
+        }
+    }
+
+    fun previousSection() {
+        val ordered = state.value.orderedSections
+        val currentId = state.value.currentSection
+        if (ordered.isNotEmpty()) {
+            val idx = ordered.indexOfFirst { it.id == currentId }
+            val prevId = if (idx > 0) {
+                ordered.getOrNull(idx - 1)?.id
+            } else {
+                ordered.lastOrNull { it.id < currentId }?.id
+            }
+            if (prevId != null) {
+                advanceToSection(prevId)
+                return
+            }
+        } else {
+            val prev = currentId - 1
+            if (prev >= 1) {
+                advanceToSection(prev)
+            }
+        }
+    }
+
+    fun switchActiveTeamByName(teamName: String) {
+        val teams = state.value.teams
+        val target = teams.firstOrNull { it.name.equals(teamName.trim(), ignoreCase = true) } ?: return
+        val isTeamB = teams.getOrNull(1)?.id == target.id
+        localControls.update {
+            it.copy(
+                s1ViewingTeamB = isTeamB,
+                s4TeamId = target.id
+            )
+        }
+        _events.trySend(WizardEvent.Info("تم تبديل الفريق النشط إلى ${target.name}"))
+    }
+
+    fun adjustTeamScoreByCommittee(teamName: String, pointsDelta: Int, memberName: String) {
+        val repo = teamRepository ?: return
+        val safeDelta = pointsDelta.coerceIn(-500, 500)
+        if (safeDelta == 0) return
+        val target = state.value.teams.firstOrNull {
+            it.name.equals(teamName.trim(), ignoreCase = true)
+        } ?: return
+        viewModelScope.launch {
+            runCatching {
+                val freshTeam = repo.getTeam(target.id) ?: target
+                repo.updateTeam(freshTeam.copy(totalPoints = freshTeam.totalPoints + safeDelta))
+                auditRepository?.log(
+                    operation = "COMMITTEE_SCORE_ADJUST",
+                    entityType = "team",
+                    entityId = target.id.toString(),
+                    details = "تعديل من $memberName: ${if (safeDelta > 0) "+$safeDelta" else "$safeDelta"} نقطة لـ ${target.name}"
+                )
+            }.onSuccess {
+                val sign = if (safeDelta > 0) "+$safeDelta" else "$safeDelta"
+                _events.send(WizardEvent.Info("لجنة التحكيم ($memberName): $sign نقطة لـ ${target.name}"))
+            }.onFailure { e ->
+                _events.send(WizardEvent.Error(e.message ?: "تعذر تعديل نقاط الفريق"))
             }
         }
     }

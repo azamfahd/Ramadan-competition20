@@ -60,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -94,7 +95,10 @@ fun OwnerAdminScreen(
     onBackClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     viewModel: OwnerAdminViewModel = appViewModel(key = "owner_admin_$ownerUid") { container ->
-        OwnerAdminViewModel(container.activationRepository)
+        OwnerAdminViewModel(
+            activationRepository = container.activationRepository,
+            competitionRoomRepository = container.competitionRoomRepository
+        )
     }
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -108,6 +112,8 @@ fun OwnerAdminScreen(
     var suspendTarget by remember { mutableStateOf<UserActivation?>(null) }
     var roleEditTarget by remember { mutableStateOf<UserActivation?>(null) }
     var deleteTarget by remember { mutableStateOf<UserActivation?>(null) }
+    var activeOwnerTab by remember { mutableStateOf(0) }
+    val tabScope = androidx.compose.runtime.rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -148,6 +154,33 @@ fun OwnerAdminScreen(
         ) {
             if (state.isActionInProgress || isCheckingConnection) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
+            androidx.compose.material3.PrimaryTabRow(
+                selectedTabIndex = activeOwnerTab,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                androidx.compose.material3.Tab(
+                    selected = activeOwnerTab == 0,
+                    onClick = { activeOwnerTab = 0 },
+                    text = { Text("الطلبات والمشتركون", fontWeight = FontWeight.Bold) },
+                    modifier = Modifier.testTag("owner_tab_activations")
+                )
+                androidx.compose.material3.Tab(
+                    selected = activeOwnerTab == 1,
+                    onClick = { activeOwnerTab = 1 },
+                    text = { Text("مراقبة الغرف والبث", fontWeight = FontWeight.Bold) },
+                    modifier = Modifier.testTag("owner_tab_rooms")
+                )
+            }
+
+            if (activeOwnerTab == 1) {
+                OwnerRoomsMonitorSection(
+                    onMessage = { msg ->
+                        tabScope.launch { snackbarHostState.showSnackbar(msg) }
+                    }
+                )
+                return@Column
             }
 
             if (state.isLoading) {

@@ -8,12 +8,24 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import com.example.domain.model.CommitteeAction
+import com.example.domain.model.CommitteeActionStatus
+import com.example.domain.model.CommitteeActionType
+import com.example.domain.model.CommitteeMember
+import com.example.domain.model.LocalBroadcastCodeCodec
+import com.example.domain.model.RoomSecurityCrypto
+import com.example.domain.model.TeamLeaderAccount
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -26,7 +38,9 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 data class ConnectedTeamClient(
@@ -53,10 +67,14 @@ data class TeamAnswerSubmission(
 
 data class LanHostStatus(
     val isRunning: Boolean = false,
+    val isBroadcastLive: Boolean = false,
+    val roomId: String = "",
+    val broadcastToken: String = "",
     val hostIp: String? = null,
     val port: Int = 8080,
     val pinCode: String = "1447",
     val connectedClients: List<ConnectedTeamClient> = emptyList(),
+    val committeeConnectedNames: List<String> = emptyList(),
     val buzzerLocked: Boolean = false,
     val buzzerQueue: List<BuzzerPress> = emptyList(),
     val teamSubmissions: Map<Int, TeamAnswerSubmission> = emptyMap(),
@@ -65,6 +83,7 @@ data class LanHostStatus(
     val baseUrl: String? get() = hostIp?.let { "http://$it:$port" }
     val tvUrl: String? get() = baseUrl?.let { "$it/tv" }
     val teamUrl: String? get() = baseUrl?.let { "$it/team" }
+    val localBroadcastCode: String? get() = hostIp?.let { LocalBroadcastCodeCodec.encode(it, port) }
     val buzzerWinner: BuzzerPress? get() = buzzerQueue.firstOrNull()
 }
 
@@ -81,11 +100,87 @@ class LanSessionManager(
     private var acceptThread: Thread? = null
     private var executor: ExecutorService? = null
     private var snapshotCollectorJob: Job? = null
+    private var sseDispatchJob: Job? = null
+    private val sseBroadcastSignal = Channel<Unit>(Channel.CONFLATED)
     private val sseClients = CopyOnWriteArrayList<SseClient>()
     private val stateLock = Any()
+    @Volatile
+    private var localCommitteeMembers: List<CommitteeMember> = emptyList()
+    @Volatile
+    private var teamLeaderAccounts: List<TeamLeaderAccount> = emptyList()
+    @Volatile
+    private var roomSuspensionReason: String? = null
+    @Volatile
+    private var accountSuspensionReason: String? = null
+    private val committeeFailedAttempts = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
+    private val teamLeaderFailedAttempts = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
+    private val _incomingCommitteeActions = MutableSharedFlow<CommitteeAction>(extraBufferCapacity = 32)
+    val incomingCommitteeActions: SharedFlow<CommitteeAction> = _incomingCommitteeActions.asSharedFlow()
+
+    private fun activeSuspensionReason(): String? = accountSuspensionReason ?: roomSuspensionReason
+
+    fun setRoomSuspensionLock(locked: Boolean, reason: String = "") {
+        roomSuspensionReason = if (locked) {
+            reason.trim().ifBlank { "تم إيقاف غرفة البث مؤقتاً من قِبل مالك البرنامج." }
+        } else {
+            null
+        }
+        applySuspensionLockState()
+    }
+
+    fun setAccountSuspensionLock(locked: Boolean, reason: String = "") {
+        accountSuspensionReason = if (locked) {
+            reason.trim().ifBlank { "تم إيقاف صلاحية مدير المسابقة من قِبل مالك البرنامج." }
+        } else {
+            null
+        }
+        applySuspensionLockState()
+    }
+
+    private fun applySuspensionLockState() {
+        val reason = activeSuspensionReason()
+        if (reason != null) {
+            setBroadcastLive(false)
+            stopServer()
+            _status.update { it.copy(errorMessage = reason) }
+        } else {
+            _status.update { current ->
+                if (current.errorMessage != null && !current.isRunning) {
+                    current.copy(errorMessage = null)
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
+    fun setBroadcastLive(live: Boolean) {
+        val effectiveLive = live && activeSuspensionReason() == null
+        _status.update { it.copy(isBroadcastLive = effectiveLive) }
+        broadcastSse()
+    }
+
+    fun syncRoomConfig(roomId: String, broadcastToken: String, members: List<CommitteeMember>) {
+        localCommitteeMembers = members
+        _status.update {
+            it.copy(
+                roomId = roomId.trim().uppercase(),
+                broadcastToken = broadcastToken.trim()
+            )
+        }
+    }
+
+    fun syncTeamLeaders(accounts: List<TeamLeaderAccount>) {
+        teamLeaderAccounts = accounts
+    }
 
     fun startServer(preferredPort: Int = 8080): Result<LanHostStatus> {
-        if (_status.value.isRunning && serverSocket != null && !serverSocket!!.isClosed) {
+        activeSuspensionReason()?.let { reason ->
+            _status.update { it.copy(isRunning = false, isBroadcastLive = false, errorMessage = reason) }
+            return Result.failure(IllegalStateException(reason))
+        }
+        val currentSocket = serverSocket
+        if (_status.value.isRunning && currentSocket != null && !currentSocket.isClosed) {
             val refreshedIp = detectLocalIpAddress() ?: _status.value.hostIp
             _status.update { it.copy(hostIp = refreshedIp, errorMessage = null) }
             return Result.success(_status.value)
@@ -95,7 +190,14 @@ class LanSessionManager(
             val boundSocket = openSocket(preferredPort)
             val ip = detectLocalIpAddress() ?: "127.0.0.1"
             serverSocket = boundSocket
-            executor = Executors.newCachedThreadPool()
+            executor = ThreadPoolExecutor(
+                4,
+                24,
+                30L,
+                TimeUnit.SECONDS,
+                LinkedBlockingQueue(64),
+                ThreadPoolExecutor.DiscardOldestPolicy()
+            )
 
             _status.update {
                 it.copy(
@@ -106,6 +208,13 @@ class LanSessionManager(
                         "لم يتم العثور على شبكة Wi-Fi أو نقطة اتصال نشطة"
                     } else null
                 )
+            }
+
+            sseDispatchJob?.cancel()
+            sseDispatchJob = scope.launch {
+                for (unused in sseBroadcastSignal) {
+                    flushSseClients()
+                }
             }
 
             snapshotCollectorJob?.cancel()
@@ -138,6 +247,8 @@ class LanSessionManager(
     fun stopServer() {
         snapshotCollectorJob?.cancel()
         snapshotCollectorJob = null
+        sseDispatchJob?.cancel()
+        sseDispatchJob = null
         sseClients.forEach { it.close() }
         sseClients.clear()
         runCatching { serverSocket?.close() }
@@ -249,8 +360,11 @@ class LanSessionManager(
                     registerSseClient(socket, out)
                 }
                 method == "POST" && path == "/api/join" -> handleJoin(out, body)
+                method == "POST" && path == "/api/team-leader/join" -> handleTeamLeaderJoin(out, body, socket.inetAddress?.hostAddress.orEmpty())
                 method == "POST" && path == "/api/buzz" -> handleBuzz(out, body)
                 method == "POST" && path == "/api/answer" -> handleAnswer(out, body)
+                method == "POST" && path == "/api/committee/join" -> handleCommitteeJoin(out, body, socket.inetAddress?.hostAddress.orEmpty())
+                method == "POST" && path == "/api/committee/action" -> handleCommitteeAction(out, body)
                 method == "OPTIONS" -> writeCorsPreflight(out)
                 else -> writeJson(out, 404, """{"error":"Not found"}""")
             }
@@ -316,6 +430,104 @@ class LanSessionManager(
         writeJson(out, 200, JSONObject().put("ok", true).put("teamName", teamName).toString())
     }
 
+    private fun isAuthorizedTeamClient(pin: String, leaderAuthProof: String): Boolean {
+        if (pin.isNotBlank() && pin == _status.value.pinCode) return true
+        if (leaderAuthProof.isNotBlank()) {
+            return teamLeaderAccounts.any {
+                it.isActive && it.passwordHash.equals(leaderAuthProof, ignoreCase = true)
+            }
+        }
+        return false
+    }
+
+    private fun handleTeamLeaderJoin(out: OutputStream, body: String, clientIp: String = "") {
+        val obj = runCatching { JSONObject(body) }.getOrNull()
+        if (obj == null) {
+            writeJson(out, 400, """{"error":"بيانات غير صالحة"}""")
+            return
+        }
+        val leaderName = obj.optString("leaderName", "").trim()
+        val password = obj.optString("password", "").trim()
+        val deviceName = obj.optString("deviceName", "هاتف رئيس الفريق").trim().ifBlank { "هاتف رئيس الفريق" }
+
+        if (leaderName.isBlank() || password.isBlank()) {
+            writeJson(out, 400, """{"error":"أدخل اسم رئيس الفريق وكلمة المرور."}""")
+            return
+        }
+
+        val activeLeaders = teamLeaderAccounts.filter { it.isActive && it.leaderName.isNotBlank() && it.passwordHash.isNotBlank() }
+        if (activeLeaders.isEmpty()) {
+            writeJson(
+                out,
+                403,
+                """{"error":"لم يقم مدير المسابقة بإنشاء حسابات رؤساء الفرق بعد في قسم وضع رئيس الفريق."}"""
+            )
+            return
+        }
+
+        val normName = RoomSecurityCrypto.normalizeMemberName(leaderName)
+        val attemptKey = "${clientIp.ifBlank { "lan" }}:$normName"
+        val now = System.currentTimeMillis()
+        val attemptState = teamLeaderFailedAttempts[attemptKey]
+        if (attemptState != null && attemptState.second > now) {
+            val waitSec = ((attemptState.second - now) / 1000L).coerceAtLeast(1L)
+            writeJson(
+                out,
+                429,
+                """{"error":"محاولات خاطئة متكررة. يرجى الانتظار $waitSec ثانية قبل المحاولة مجدداً."}"""
+            )
+            return
+        }
+
+        val account = activeLeaders.firstOrNull { it.normalizedLeaderName == normName }
+        if (account == null) {
+            registerFailure(teamLeaderFailedAttempts, attemptKey, now)
+            writeJson(out, 403, """{"error":"اسم رئيس الفريق غير مطابق لأي فريق مسجل لدى المدير."}""")
+            return
+        }
+
+        val computedHash = RoomSecurityCrypto.hashPin(account.passwordSalt, password)
+        if (!computedHash.equals(account.passwordHash, ignoreCase = true)) {
+            registerFailure(teamLeaderFailedAttempts, attemptKey, now)
+            writeJson(out, 403, """{"error":"كلمة المرور غير صحيحة."}""")
+            return
+        }
+
+        teamLeaderFailedAttempts.remove(attemptKey)
+        val snap = audienceHolder.snapshot.value
+        val matchedTeam = snap.teams.firstOrNull {
+            RoomSecurityCrypto.normalizeMemberName(it.name) == RoomSecurityCrypto.normalizeMemberName(account.teamName)
+        } ?: snap.teams.getOrNull((account.slot - 1).coerceAtLeast(0))
+
+        val resolvedTeamId = matchedTeam?.id ?: account.slot
+        val resolvedTeamName = matchedTeam?.name?.ifBlank { account.teamName } ?: account.teamName.ifBlank { "الفريق ${account.slot}" }
+
+        synchronized(stateLock) {
+            _status.update { current ->
+                val filtered = current.connectedClients.filterNot { it.teamId == resolvedTeamId && it.deviceName == deviceName }
+                current.copy(
+                    connectedClients = filtered + ConnectedTeamClient(
+                        teamId = resolvedTeamId,
+                        teamName = resolvedTeamName,
+                        deviceName = "${account.leaderName} ($deviceName)",
+                        joinedAtMs = now
+                    )
+                )
+            }
+        }
+        broadcastSse()
+
+        val res = JSONObject()
+            .put("ok", true)
+            .put("teamId", resolvedTeamId)
+            .put("teamName", resolvedTeamName)
+            .put("leaderName", account.leaderName)
+            .put("sessionPin", _status.value.pinCode)
+            .put("authProof", computedHash)
+            .put("competitionName", snap.competitionName)
+        writeJson(out, 200, res.toString())
+    }
+
     private fun handleBuzz(out: OutputStream, body: String) {
         val obj = runCatching { JSONObject(body) }.getOrNull()
         if (obj == null) {
@@ -323,14 +535,16 @@ class LanSessionManager(
             return
         }
         val pin = obj.optString("pin", "").trim()
+        val leaderAuthProof = obj.optString("leaderAuthProof", "").trim()
         val teamId = obj.optInt("teamId", -1)
-        if (pin != _status.value.pinCode) {
-            writeJson(out, 403, """{"error":"رمز الجلسة غير صحيح"}""")
+        if (!isAuthorizedTeamClient(pin, leaderAuthProof)) {
+            writeJson(out, 403, """{"error":"رمز الجلسة أو صلاحية رئيس الفريق غير صالحة"}""")
             return
         }
 
         val now = System.currentTimeMillis()
         val teamName = audienceHolder.snapshot.value.teams.firstOrNull { it.id == teamId }?.name
+            ?: teamLeaderAccounts.firstOrNull { it.slot == teamId }?.teamName?.ifBlank { null }
             ?: "فريق $teamId"
 
         var rank = 1
@@ -379,11 +593,12 @@ class LanSessionManager(
             return
         }
         val pin = obj.optString("pin", "").trim()
+        val leaderAuthProof = obj.optString("leaderAuthProof", "").trim()
         val teamId = obj.optInt("teamId", -1)
         val answerText = obj.optString("answerText", "").trim()
         val optionIndex = if (obj.isNull("optionIndex")) null else obj.optInt("optionIndex")
-        if (pin != _status.value.pinCode) {
-            writeJson(out, 403, """{"error":"رمز الجلسة غير صحيح"}""")
+        if (!isAuthorizedTeamClient(pin, leaderAuthProof)) {
+            writeJson(out, 403, """{"error":"رمز الجلسة أو صلاحية رئيس الفريق غير صالحة"}""")
             return
         }
         if (answerText.isBlank()) {
@@ -408,7 +623,144 @@ class LanSessionManager(
         writeJson(out, 200, JSONObject().put("ok", true).toString())
     }
 
+    private fun handleCommitteeJoin(out: OutputStream, body: String, clientIp: String = "") {
+        val obj = runCatching { JSONObject(body) }.getOrNull()
+        if (obj == null) {
+            writeJson(out, 400, """{"error":"بيانات غير صالحة"}""")
+            return
+        }
+        val roomId = obj.optString("roomId", "").trim().uppercase()
+        val memberName = obj.optString("displayName", "").trim()
+        val pin = obj.optString("pin", "").trim()
+        val st = _status.value
+
+        if (st.roomId.isNotBlank() && roomId.isNotBlank() && !st.roomId.equals(roomId, ignoreCase = true)) {
+            writeJson(out, 403, """{"error":"معرف قاعدة البيانات لا يطابق المسابقة النشطة على الشبكة المحلية"}""")
+            return
+        }
+        if (localCommitteeMembers.isEmpty()) {
+            writeJson(
+                out,
+                403,
+                """{"error":"ميزة لجنة التحكيم اختيارية ولم يضف مدير المسابقة أي أعضاء على هذا الجهاز بعد."}"""
+            )
+            return
+        }
+        val normName = RoomSecurityCrypto.normalizeMemberName(memberName)
+        val attemptKey = "${clientIp.ifBlank { "lan" }}:$normName"
+        val now = System.currentTimeMillis()
+        val attemptState = committeeFailedAttempts[attemptKey]
+        if (attemptState != null && attemptState.second > now) {
+            val waitSec = ((attemptState.second - now) / 1000L).coerceAtLeast(1L)
+            writeJson(
+                out,
+                429,
+                """{"error":"محاولات خاطئة متكررة. يرجى الانتظار $waitSec ثانية قبل المحاولة مجدداً."}"""
+            )
+            return
+        }
+
+        val member = localCommitteeMembers.firstOrNull { it.normalizedName == normName }
+        if (member == null) {
+            registerCommitteeFailure(attemptKey, now)
+            writeJson(out, 403, """{"error":"الاسم غير مسجل في قائمة لجنة التحكيم"}""")
+            return
+        }
+        if (!member.isActive) {
+            writeJson(out, 403, """{"error":"تم تعطيل حساب هذا العضو من المدير"}""")
+            return
+        }
+        val computed = RoomSecurityCrypto.hashPin(member.pinSalt, pin)
+        if (!computed.equals(member.pinHash, ignoreCase = true)) {
+            registerCommitteeFailure(attemptKey, now)
+            writeJson(out, 403, """{"error":"رمز التحقق (PIN) غير صحيح"}""")
+            return
+        }
+        committeeFailedAttempts.remove(attemptKey)
+        synchronized(stateLock) {
+            _status.update { current ->
+                if (current.committeeConnectedNames.contains(member.displayName)) current
+                else current.copy(committeeConnectedNames = current.committeeConnectedNames + member.displayName)
+            }
+        }
+        val snap = audienceHolder.snapshot.value
+        val res = JSONObject()
+            .put("ok", true)
+            .put("memberId", member.memberId)
+            .put("roomId", member.roomId.ifBlank { st.roomId })
+            .put("displayName", member.displayName)
+            .put("pinProof", computed)
+            .put("competitionName", snap.competitionName)
+            .put("permissions", JSONObject(member.permissions.toMap()))
+        writeJson(out, 200, res.toString())
+    }
+
+    private fun registerCommitteeFailure(key: String, now: Long) =
+        registerFailure(committeeFailedAttempts, key, now)
+
+    private fun registerFailure(
+        map: java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>,
+        key: String,
+        now: Long
+    ) {
+        if (map.size > 128) {
+            map.entries.removeIf { it.value.second in 1..now }
+        }
+        val current = map[key]
+        val nextCount = if (current == null || (current.second > 0 && current.second <= now)) 1 else current.first + 1
+        val lockUntil = if (nextCount >= 5) now + 30_000L else 0L
+        map[key] = nextCount to lockUntil
+    }
+
+    private fun handleCommitteeAction(out: OutputStream, body: String) {
+        val obj = runCatching { JSONObject(body) }.getOrNull()
+        if (obj == null) {
+            writeJson(out, 400, """{"error":"بيانات غير صالحة"}""")
+            return
+        }
+        val memberId = obj.optString("memberId", "").trim()
+        val pinProof = obj.optString("pinProof", "").trim()
+        val typeStr = obj.optString("type", "").trim()
+        val targetTeamName = obj.optString("targetTeamName", "").trim()
+        val pointsDelta = obj.optInt("pointsDelta", 0).coerceIn(-500, 500)
+        val note = obj.optString("note", "").trim()
+
+        val actionType = CommitteeActionType.fromCode(typeStr)
+        if (actionType == null) {
+            writeJson(out, 400, """{"error":"نوع الإجراء غير معروف"}""")
+            return
+        }
+        val member = localCommitteeMembers.firstOrNull { it.memberId == memberId }
+        if (member == null || !member.isActive || !member.pinHash.equals(pinProof, ignoreCase = true)) {
+            writeJson(out, 403, """{"error":"تعذر التحقق من صلاحية العضو"}""")
+            return
+        }
+        if (!member.permissions.allows(actionType)) {
+            writeJson(out, 403, """{"error":"لا تملك صلاحية تنفيذ (${actionType.titleAr})"}""")
+            return
+        }
+        val action = CommitteeAction(
+            actionId = "lan_${UUID.randomUUID().toString().replace("-", "").take(14)}",
+            roomId = member.roomId,
+            memberId = member.memberId,
+            memberName = member.displayName,
+            pinProof = pinProof,
+            type = actionType,
+            targetTeamName = targetTeamName,
+            pointsDelta = pointsDelta,
+            note = note,
+            status = CommitteeActionStatus.PENDING,
+            createdAtMillis = System.currentTimeMillis()
+        )
+        _incomingCommitteeActions.tryEmit(action)
+        writeJson(out, 200, JSONObject().put("ok", true).put("actionId", action.actionId).toString())
+    }
+
     private fun registerSseClient(socket: Socket, out: OutputStream) {
+        if (sseClients.size >= 40) {
+            val oldest = sseClients.removeFirstOrNull()
+            oldest?.close()
+        }
         val writer = BufferedWriter(OutputStreamWriter(out, Charsets.UTF_8))
         writer.write(
             "HTTP/1.1 200 OK\r\n" +
@@ -423,6 +775,12 @@ class LanSessionManager(
     }
 
     private fun broadcastSse() {
+        if (sseClients.isEmpty()) return
+        // Non-blocking conflated signal so callers on Main thread NEVER perform socket I/O
+        sseBroadcastSignal.trySend(Unit)
+    }
+
+    private fun flushSseClients() {
         if (sseClients.isEmpty()) return
         val payload = "data: ${buildStateJson()}\n\n"
         val dead = mutableListOf<SseClient>()
@@ -441,6 +799,8 @@ class LanSessionManager(
         val snap: AudienceDisplaySnapshot = audienceHolder.snapshot.value
         val st = _status.value
         return JSONObject().apply {
+            put("isLive", st.isBroadcastLive)
+            put("roomId", st.roomId)
             put("competitionName", snap.competitionName)
             put("organizerName", snap.organizerName)
             put("dayId", snap.dayId)
@@ -518,6 +878,7 @@ class LanSessionManager(
             400 -> "Bad Request"
             403 -> "Forbidden"
             404 -> "Not Found"
+            429 -> "Too Many Requests"
             else -> "Error"
         }
         val headers = "HTTP/1.1 $statusCode $statusText\r\n" +

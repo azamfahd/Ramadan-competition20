@@ -1,6 +1,12 @@
 package com.example.data.network
 
+import com.example.data.remote.ArabicErrorMapper
+import com.example.domain.model.BroadcastLinkParser
+import com.example.domain.model.LocalBroadcastCodeCodec
+import com.example.domain.model.ParsedBroadcastLink
 import com.example.domain.model.Team
+import com.example.domain.model.TeamLeaderSessionInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -24,14 +30,20 @@ data class LanRemoteSnapshot(
     val buzzerLocked: Boolean = false,
     val buzzerWinnerTeamId: Int? = null,
     val buzzerWinnerName: String? = null,
-    val pressedTeamIds: Set<Int> = emptySet()
+    val pressedTeamIds: Set<Int> = emptySet(),
+    val isLive: Boolean = true
 )
 
 class LanClientRepository {
 
     fun normalizeBaseUrl(rawInput: String): String {
+        val parsed = BroadcastLinkParser.parse(rawInput)
+        if (parsed is ParsedBroadcastLink.LocalLan) {
+            val base = parsed.baseUrl.removeSuffix("/")
+            return if (base.substringAfter("://").contains(":")) base else "$base:8080"
+        }
         val trimmed = rawInput.trim().removeSuffix("/")
-        val withScheme = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+        val withScheme = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
             trimmed
         } else {
             "http://$trimmed"
@@ -44,41 +56,86 @@ class LanClientRepository {
     }
 
     suspend fun fetchState(baseUrl: String): Result<LanRemoteSnapshot> = withContext(Dispatchers.IO) {
-        runCatching {
-            val conn = (URL("${normalizeBaseUrl(baseUrl)}/api/state").openConnection() as HttpURLConnection).apply {
+        var conn: HttpURLConnection? = null
+        try {
+            val cleanBase = normalizeBaseUrl(baseUrl)
+            conn = (URL("$cleanBase/api/state").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 3000
-                readTimeout = 3000
+                connectTimeout = 3500
+                readTimeout = 3500
+                useCaches = false
             }
-            try {
-                val code = conn.responseCode
-                val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                    ?.bufferedReader()?.readText().orEmpty()
-                if (code !in 200..299) error("خطأ في الاتصال ($code)")
-                parseSnapshot(JSONObject(body))
-            } finally {
-                conn.disconnect()
+            val code = conn.responseCode
+            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                throw IllegalStateException("تعذر الاتصال بالبث المحلي (رمز $code)")
             }
+            Result.success(parseSnapshot(JSONObject(body)))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(ArabicErrorMapper.describeLanError(e), e))
+        } finally {
+            runCatching { conn?.disconnect() }
         }
     }
 
-    suspend fun join(
-        baseUrl: String,
-        pin: String,
-        teamId: Int,
+    suspend fun joinAsTeamLeader(
+        hostOrCode: String,
+        leaderName: String,
+        password: String,
         deviceName: String
-    ): Result<String> = postJson(
-        url = "${normalizeBaseUrl(baseUrl)}/api/join",
-        payload = JSONObject().put("pin", pin).put("teamId", teamId).put("deviceName", deviceName)
-    ).map { obj -> obj.optString("teamName", "الفريق") }
+    ): Result<TeamLeaderSessionInfo> {
+        val cleanInput = hostOrCode.trim()
+        val parsed = BroadcastLinkParser.parse(cleanInput)
+        if (parsed !is ParsedBroadcastLink.LocalLan) {
+            return Result.failure(
+                IllegalArgumentException(
+                    if (LocalBroadcastCodeCodec.looksLikeLocalCode(cleanInput)) {
+                        "رمز البث المحلي غير صحيح. تأكد من جميع الحروف والأرقام."
+                    } else {
+                        "أدخل رمز البث المحلي (LB-...) أو رابط الشبكة المحلية (http://192.168.x.x:8080)."
+                    }
+                )
+            )
+        }
+        val cleanBase = parsed.baseUrl
+        val localCode = cleanInput.takeIf { LocalBroadcastCodeCodec.decodeToBaseUrl(it) != null }
+            ?.uppercase()
+            .orEmpty()
+        return postJson(
+            url = "$cleanBase/api/team-leader/join",
+            payload = JSONObject()
+                .put("leaderName", leaderName.trim())
+                .put("password", password.trim())
+                .put("deviceName", deviceName.trim())
+        ).map { obj ->
+            TeamLeaderSessionInfo(
+                baseUrl = cleanBase,
+                localCode = localCode,
+                teamId = obj.optInt("teamId", 1),
+                teamName = obj.optString("teamName", "الفريق"),
+                leaderName = obj.optString("leaderName", leaderName.trim()),
+                authProof = obj.optString("authProof"),
+                hostPin = obj.optString("sessionPin"),
+                competitionName = obj.optString("competitionName", "المسابقة الرمضانية")
+            )
+        }
+    }
 
     suspend fun buzz(
         baseUrl: String,
         pin: String,
-        teamId: Int
+        teamId: Int,
+        leaderAuthProof: String? = null
     ): Result<Pair<Boolean, Int>> = postJson(
         url = "${normalizeBaseUrl(baseUrl)}/api/buzz",
-        payload = JSONObject().put("pin", pin).put("teamId", teamId)
+        payload = JSONObject().apply {
+            put("pin", pin)
+            put("teamId", teamId)
+            if (!leaderAuthProof.isNullOrBlank()) put("leaderAuthProof", leaderAuthProof)
+        }
     ).map { obj -> obj.optBoolean("isFirst", false) to obj.optInt("rank", 1) }
 
     suspend fun submitAnswer(
@@ -86,7 +143,8 @@ class LanClientRepository {
         pin: String,
         teamId: Int,
         answerText: String,
-        optionIndex: Int? = null
+        optionIndex: Int? = null,
+        leaderAuthProof: String? = null
     ): Result<Unit> = postJson(
         url = "${normalizeBaseUrl(baseUrl)}/api/answer",
         payload = JSONObject().apply {
@@ -94,32 +152,37 @@ class LanClientRepository {
             put("teamId", teamId)
             put("answerText", answerText)
             if (optionIndex != null) put("optionIndex", optionIndex)
+            if (!leaderAuthProof.isNullOrBlank()) put("leaderAuthProof", leaderAuthProof)
         }
     ).map { }
 
     private suspend fun postJson(url: String, payload: JSONObject): Result<JSONObject> =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(url).openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     doOutput = true
-                    connectTimeout = 3000
-                    readTimeout = 3000
+                    connectTimeout = 4000
+                    readTimeout = 4000
+                    useCaches = false
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 }
-                try {
-                    conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-                    val code = conn.responseCode
-                    val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                        ?.bufferedReader()?.readText().orEmpty()
-                    val json = runCatching { JSONObject(body) }.getOrDefault(JSONObject())
-                    if (code !in 200..299) {
-                        error(json.optString("error", "تعذر تنفيذ الطلب ($code)"))
-                    }
-                    json
-                } finally {
-                    conn.disconnect()
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val json = runCatching { JSONObject(body) }.getOrDefault(JSONObject())
+                if (code !in 200..299) {
+                    throw IllegalStateException(json.optString("error", "تعذر تنفيذ الطلب ($code)"))
                 }
+                Result.success(json)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(IllegalStateException(ArabicErrorMapper.describeLanError(e), e))
+            } finally {
+                runCatching { conn?.disconnect() }
             }
         }
 
@@ -158,7 +221,8 @@ class LanClientRepository {
             buzzerLocked = obj.optBoolean("buzzerLocked", false),
             buzzerWinnerTeamId = winnerObj?.optInt("teamId"),
             buzzerWinnerName = winnerObj?.optString("teamName"),
-            pressedTeamIds = pressedIds
+            pressedTeamIds = pressedIds,
+            isLive = obj.optBoolean("isLive", true)
         )
     }
 }

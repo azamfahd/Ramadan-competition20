@@ -56,7 +56,7 @@ class DatabaseBackupManager(
             backupFile.copyTo(dbPath, overwrite = true)
             true
         } catch (e: Exception) {
-            e.printStackTrace()
+            android.util.Log.e("DatabaseBackupManager", "Failed to restore database backup", e)
             false
         }
     }
