@@ -141,6 +141,132 @@ class SmartTextQuestionParser : QuestionParser {
         return enriched.copy(points = defaultPointsFor(enriched.sectionId))
     }
 
+    /**
+     * Review-safe parser: keeps incomplete questions (missing answer / unspecified MCQ answer)
+     * instead of dropping them or silently guessing the first option.
+     */
+    fun parseForReview(
+        content: String,
+        smartClassify: Boolean = true,
+        sourcePrefix: String = "سطر"
+    ): List<com.example.domain.model.QuestionReviewItem> {
+        val cleaned = content.removePrefix("\uFEFF").trim()
+        if (cleaned.isEmpty()) return emptyList()
+
+        val rawLines = cleaned.lines()
+        val blocks = mutableListOf<MutableList<String>>()
+        val qStartRegex = Regex("""^(?:س\s*[:\-]|سؤال\s*\d*\s*[:\-]|\d+\s*[).\-]\s+)""")
+        val ansLineRegex = Regex("""^(?:ج|جواب|الإجابة|الاجابة|الإجابة الصحيحة|answer)\s*[:\-]""", RegexOption.IGNORE_CASE)
+
+        // Check tab/pipe separated lines first
+        val nonBlankLines = rawLines.map { it.trim() }.filter { it.isNotEmpty() }
+        if (nonBlankLines.isNotEmpty() && nonBlankLines.all { it.contains("\t") || it.contains("|") }) {
+            return nonBlankLines.mapIndexedNotNull { idx, line ->
+                val sep = if ('\t' in line) '\t' else '|'
+                val parts = line.split(sep).map { it.trim() }
+                val qText = parts.getOrNull(0).orEmpty()
+                val ansText = parts.getOrNull(1).orEmpty()
+                if (qText.isBlank() && ansText.isBlank()) return@mapIndexedNotNull null
+                val explicitSec = parts.getOrNull(2)?.toIntOrNull()?.takeIf { it in 1..9 }
+                val enriched = SmartQuestionClassifier.enrich(
+                    raw = QuestionImport(
+                        sectionId = explicitSec ?: 0,
+                        text = qText,
+                        correctAnswer = ansText,
+                        points = defaultPointsFor(explicitSec ?: 0)
+                    ),
+                    allowInferSection = (explicitSec == null),
+                    smartClassify = smartClassify
+                ).let { q -> q.copy(points = defaultPointsFor(q.sectionId)) }
+                QuestionQualityAndDedupEngine.evaluateItem(
+                    raw = enriched,
+                    sourceLabel = "$sourcePrefix ${idx + 1}",
+                    sectionUncertainFlag = (explicitSec == null && enriched.questionType == com.example.domain.model.QuestionType.DIRECT)
+                )
+            }
+        }
+
+        for (line in rawLines) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) {
+                if (blocks.isNotEmpty() && blocks.last().isNotEmpty()) {
+                    blocks.add(mutableListOf())
+                }
+                continue
+            }
+            val currentBlock = blocks.lastOrNull()
+            val startsNewQuestion = qStartRegex.containsMatchIn(trimmed)
+            val currentHasContent = currentBlock != null && currentBlock.isNotEmpty()
+            val currentHasAnswer = currentBlock?.any { ansLineRegex.containsMatchIn(it) } == true
+            val currentHasOptionsOrBody = currentBlock != null && currentBlock.size >= 1 &&
+                qStartRegex.containsMatchIn(currentBlock.first())
+
+            if (startsNewQuestion && currentHasContent && (currentHasAnswer || currentHasOptionsOrBody)) {
+                blocks.add(mutableListOf(trimmed))
+            } else {
+                if (blocks.isEmpty()) blocks.add(mutableListOf())
+                blocks.last().add(trimmed)
+            }
+        }
+
+        val optionRegex = Regex("""^(?:[أابجدهـ]|[1-4]|[A-Da-d])\s*[).:\-]\s*(.+)$""")
+        val answerPrefixRegex = Regex("""^(?:ج|جواب|الإجابة|الاجابة|الإجابة الصحيحة|answer)\s*[:\-]\s*(.*)$""", RegexOption.IGNORE_CASE)
+        val sectionPrefixRegex = Regex("""^(?:فقرة|الفقرة|section)\s*[:\-]\s*(\d+)$""", RegexOption.IGNORE_CASE)
+        val dayPrefixRegex = Regex("""^(?:يوم|اليوم|day)\s*[:\-]\s*(\d+)$""", RegexOption.IGNORE_CASE)
+        val qPrefixRegex = Regex("""^(?:س\s*[:\-]\s*|سؤال\s*\d*\s*[:\-]\s*|\d+\s*[).\-]\s+)""")
+
+        return blocks.filter { it.isNotEmpty() }.mapIndexed { idx, block ->
+            val questionLines = mutableListOf<String>()
+            val options = mutableListOf<String>()
+            var answer = ""
+            var explicitSection: Int? = null
+            var targetDayId: Int? = null
+
+            for (line in block) {
+                sectionPrefixRegex.matchEntire(line)?.let {
+                    explicitSection = it.groupValues[1].toIntOrNull()?.takeIf { s -> s in 1..9 }
+                    return@let
+                }?.also { continue }
+                dayPrefixRegex.matchEntire(line)?.let {
+                    targetDayId = it.groupValues[1].toIntOrNull()?.takeIf { d -> d in 1..30 }
+                    return@let
+                }?.also { continue }
+                answerPrefixRegex.matchEntire(line)?.let {
+                    answer = it.groupValues[1].trim()
+                    return@let
+                }?.also { continue }
+                optionRegex.matchEntire(line)?.let {
+                    if (questionLines.isNotEmpty()) {
+                        options += it.groupValues[1].trim()
+                        return@let
+                    } else null
+                }?.also { continue }
+                val cleanedLine = if (questionLines.isEmpty()) line.replaceFirst(qPrefixRegex, "").trim() else line
+                if (cleanedLine.isNotBlank()) questionLines += cleanedLine
+            }
+
+            val text = questionLines.joinToString(" ").trim()
+            val sec = explicitSection ?: 0
+            val enriched = SmartQuestionClassifier.enrich(
+                raw = QuestionImport(
+                    sectionId = sec,
+                    text = text,
+                    correctAnswer = answer,
+                    options = options.take(4),
+                    targetDayId = targetDayId
+                ),
+                allowInferSection = (explicitSection == null),
+                smartClassify = smartClassify
+            ).let { q -> q.copy(points = defaultPointsFor(q.sectionId)) }
+
+            QuestionQualityAndDedupEngine.evaluateItem(
+                raw = enriched,
+                sourceLabel = "كتلة ${idx + 1}",
+                sectionUncertainFlag = (explicitSection == null && enriched.questionType == com.example.domain.model.QuestionType.DIRECT)
+            )
+        }
+    }
+
     private fun defaultPointsFor(sectionId: Int): Int = when (sectionId) {
         1 -> 2
         2 -> 1

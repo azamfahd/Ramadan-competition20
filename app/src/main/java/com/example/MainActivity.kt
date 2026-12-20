@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -99,6 +100,9 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -118,6 +122,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.example.security.configureAppCheck(this, intent)
         enableEdgeToEdge()
         lifecycleScope.launch(Dispatchers.IO) {
             ReleaseUpdateMonitor.schedule(this@MainActivity)
@@ -303,7 +308,9 @@ private fun AuthAndActivationGate(initialDeepLinkUrl: String? = null) {
                             reason = room.suspensionReason
                         )
                         if (!isRoomSuspended) {
-                            appContainer.lanSessionManager.setBroadcastLive(room.isLive)
+                            appContainer.lanSessionManager.setBroadcastLive(
+                                room.isLive || appContainer.lanSessionManager.status.value.isRunning
+                            )
                         }
                     }
                 }
@@ -393,9 +400,12 @@ private fun AuthAndActivationGate(initialDeepLinkUrl: String? = null) {
         if (isManagerModeActive && roomPrefsState.activeRoomId.isNotBlank() && roomPrefsState.isCloudLive && effectiveManagerUid.isNotBlank()) {
             var lastMeaningfulKey = ""
             var lastPublishMs = 0L
-            appContainer.audienceDisplayHolder.snapshot
-                .collect { snap ->
-                    val buzzerName = appContainer.lanSessionManager.status.value.buzzerWinner?.teamName
+            combine(
+                appContainer.audienceDisplayHolder.snapshot,
+                appContainer.lanSessionManager.status.map { it.buzzerWinner?.teamName }.distinctUntilChanged()
+            ) { snap, buzzerName ->
+                snap to buzzerName
+            }.collect { (snap, buzzerName) ->
                     val meaningfulKey = buildString {
                         append(snap.dayId).append('|')
                         append(snap.sectionNumber).append('|')
@@ -643,6 +653,15 @@ private fun AuthAndActivationGate(initialDeepLinkUrl: String? = null) {
             }
         )
     } else {
+        DisposableEffect(appContainer) {
+            appContainer.lanNsdDiscoveryManager.startDiscovery()
+            onDispose {
+                appContainer.lanNsdDiscoveryManager.stopDiscovery()
+            }
+        }
+        val discoveredLanRooms by appContainer.lanNsdDiscoveryManager.discoveredRooms.collectAsStateWithLifecycle()
+        val isDiscoveringLan by appContainer.lanNsdDiscoveryManager.isDiscovering.collectAsStateWithLifecycle()
+
         AuthScreen(
             isLoading = isSubmittingRequest,
             isCheckingStatus = isCheckingStatus || (isSyncingDeviceStatus && effectiveDeviceActivation == null),
@@ -789,6 +808,9 @@ private fun AuthAndActivationGate(initialDeepLinkUrl: String? = null) {
             },
             initialViewerUrl = roomPrefsState.lastViewerUrl,
             initialTeamLeaderHost = roomPrefsState.lastTeamLeaderHost,
+            discoveredLanRooms = discoveredLanRooms,
+            isDiscoveringLan = isDiscoveringLan,
+            onRefreshLanDiscovery = { appContainer.lanNsdDiscoveryManager.refreshDiscovery() },
             isJoiningCommittee = isJoiningCommittee,
             committeeError = committeeError,
             isJoiningTeamLeader = isJoiningTeamLeader,
@@ -858,7 +880,8 @@ private fun AuthAndActivationGate(initialDeepLinkUrl: String? = null) {
                             baseUrl = parsed.baseUrl,
                             roomId = roomId,
                             displayName = memberName,
-                            pin = pin
+                            pin = pin,
+                            tlsFingerprint = parsed.tlsFingerprint
                         )
                     } else {
                         roomRepository.verifyAndJoinCommitteeCloud(
@@ -946,7 +969,7 @@ private fun AccessGateContent(
             }
 
             if (isPendingTrial) {
-                LaunchedEffect(activeTrialState?.startedAtMillis) {
+                LaunchedEffect(activeTrialState.startedAtMillis) {
                     onTouchTrialClock()
                 }
             }
@@ -1017,7 +1040,6 @@ private fun AccessGateContent(
                             state.activation.rejectionReason.ifBlank { "تم رفض طلب تفعيل حسابك." }
                         is AccessGateUiState.DeviceMismatch ->
                             "هذا الحساب مرتبط بجهاز آخر ولا يمكن استخدام البث من هذا الجهاز."
-                        else -> "تم إيقاف صلاحية مدير المسابقة."
                     }
                     container?.lanSessionManager?.setAccountSuspensionLock(locked = true, reason = reason)
                 } else {

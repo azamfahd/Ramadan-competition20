@@ -2,22 +2,9 @@ package com.example.domain.usecase.score
 
 import com.example.domain.model.LeaderboardEntry
 import com.example.domain.repository.ContestantRepository
-import com.example.domain.repository.ScoreRepository
 import com.example.domain.repository.TeamRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-
-class GetTeamTotalUseCase(
-    private val scoreRepository: ScoreRepository
-) {
-    operator fun invoke(teamId: Int): Flow<Int> = scoreRepository.observeTeamTotal(teamId)
-}
-
-class GetContestantTotalUseCase(
-    private val scoreRepository: ScoreRepository
-) {
-    operator fun invoke(contestantId: Int): Flow<Int> = scoreRepository.observeContestantTotal(contestantId)
-}
 
 class GetLeaderboardUseCase(
     private val teamRepository: TeamRepository,

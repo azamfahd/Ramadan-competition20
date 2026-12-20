@@ -49,12 +49,21 @@ object SmartQuestionClassifier {
             raw.correctOptionIndex != null && raw.correctOptionIndex in extractedOptions.indices -> raw.correctOptionIndex
             extractedOptions.isNotEmpty() -> {
                 val ansTrim = raw.correctAnswer.trim()
-                val matchIdx = extractedOptions.indexOfFirst {
-                    it.equals(ansTrim, ignoreCase = true) || it.contains(ansTrim) || ansTrim.contains(it)
+                if (ansTrim.isBlank()) {
+                    null
+                } else {
+                    val matchIdx = extractedOptions.indexOfFirst {
+                        it.equals(ansTrim, ignoreCase = true) ||
+                            (ansTrim.length >= 2 && (it.contains(ansTrim) || ansTrim.contains(it)))
+                    }
+                    if (matchIdx >= 0) matchIdx else null
                 }
-                if (matchIdx >= 0) matchIdx else 0
             }
-            detectedType == QuestionType.TRUE_FALSE -> if (raw.correctAnswer.trim() == "خطأ") 1 else 0
+            detectedType == QuestionType.TRUE_FALSE -> when (raw.correctAnswer.trim()) {
+                "صح", "صواب", "صحيح" -> 0
+                "خطأ", "خطا" -> 1
+                else -> null
+            }
             else -> null
         }
 
@@ -102,7 +111,8 @@ object SmartQuestionClassifier {
         return when {
             ans == "صح" || ans == "خطأ" || combined.contains("صح أم خطأ") || combined.contains("صح ام خطأ") ->
                 QuestionType.TRUE_FALSE
-            !surahName.isNullOrBlank() || combined.contains("آية") || combined.contains("السورة") || combined.contains("القرآن") ->
+            !surahName.isNullOrBlank() || combined.contains("آية") || combined.contains("السورة") ||
+                combined.contains("اقرأ قوله") || combined.contains("أكمل قول") ->
                 QuestionType.QURAN
             !requiredLetter.isNullOrBlank() || combined.contains("بحرف") ->
                 QuestionType.LETTER

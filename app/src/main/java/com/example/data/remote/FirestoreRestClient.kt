@@ -353,6 +353,8 @@ class FirestoreRestClient(
     private suspend fun fetchIdTokenOrNull(): String? {
         return try {
             Firebase.auth.currentUser?.getIdToken(false)?.await()?.token
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (_: Exception) {
             null
         }

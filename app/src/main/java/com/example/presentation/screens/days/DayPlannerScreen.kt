@@ -94,6 +94,14 @@ fun DayPlannerScreen(
     var assignForDayId by remember { mutableStateOf<Int?>(null) }
 
     val selectedDayId = state.selectedDayId
+    val secMap = remember(state.sections) { state.sections.associateBy { it.id } }
+    val orderedSections = remember(state.sections) {
+        if (state.sections.isNotEmpty()) {
+            state.sections.sortedBy { it.sortOrder }.map { it.id to it.name }
+        } else {
+            (1..9).map { it to "فقرة $it" }
+        }
+    }
     BackHandler(enabled = selectedDayId != null) {
         viewModel.selectDay(null)
     }
@@ -250,7 +258,6 @@ fun DayPlannerScreen(
             } else {
                 val dayAssignments = state.assignmentsForDay(selectedDayId)
                 val qMap = remember(state.questions) { state.questions.associateBy { it.id } }
-                val secMap = remember(state.sections) { state.sections.associateBy { it.id } }
 
                 if (dayAssignments.isEmpty()) {
                     Column(
@@ -365,9 +372,13 @@ fun DayPlannerScreen(
                         onExpandedChange = { secExp = !secExp }
                     ) {
                         OutlinedTextField(
-                            value = fixedSectionId?.let { "الفقرة $it فقط" } ?: "جميع الفقرات تلقائياً",
+                            value = fixedSectionId?.let { id ->
+                                val secName = secMap[id]?.name?.takeIf { it.isNotBlank() }
+                                if (secName != null) "الفقرة $id: $secName" else "الفقرة $id فقط"
+                            } ?: "جميع الفقرات تلقائياً",
                             onValueChange = {},
                             readOnly = true,
+                            singleLine = true,
                             label = { Text("نطاق الفقرات") },
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = secExp) },
                             modifier = Modifier
@@ -382,9 +393,16 @@ fun DayPlannerScreen(
                                     secExp = false
                                 }
                             )
-                            (1..9).forEach { id ->
+                            orderedSections.forEach { (id, name) ->
+                                val label = if (name.isNotBlank() && name != "فقرة $id") "الفقرة $id: $name" else "الفقرة $id"
                                 DropdownMenuItem(
-                                    text = { Text("الفقرة $id فقط") },
+                                    text = {
+                                        Text(
+                                            text = label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
                                     onClick = {
                                         fixedSectionId = id
                                         secExp = false
@@ -452,14 +470,19 @@ fun DayPlannerScreen(
                         onExpandedChange = { secExp = !secExp }
                     ) {
                         OutlinedTextField(
-                            value = filterSecId?.let { "الفقرة $it" } ?: "كل الفقرات",
+                            value = filterSecId?.let { id ->
+                                val secName = secMap[id]?.name?.takeIf { it.isNotBlank() }
+                                if (secName != null) "الفقرة $id: $secName" else "الفقرة $id"
+                            } ?: "كل الفقرات",
                             onValueChange = {},
                             readOnly = true,
+                            singleLine = true,
                             label = { Text("تصفية بالفقرة") },
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = secExp) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                .testTag("planner_section_filter_dropdown")
                         )
                         ExposedDropdownMenu(expanded = secExp, onDismissRequest = { secExp = false }) {
                             DropdownMenuItem(
@@ -469,13 +492,21 @@ fun DayPlannerScreen(
                                     secExp = false
                                 }
                             )
-                            (1..9).forEach { id ->
+                            orderedSections.forEach { (id, name) ->
+                                val label = if (name.isNotBlank() && name != "فقرة $id") "الفقرة $id: $name" else "الفقرة $id"
                                 DropdownMenuItem(
-                                    text = { Text("الفقرة $id") },
+                                    text = {
+                                        Text(
+                                            text = label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
                                     onClick = {
                                         filterSecId = id
                                         secExp = false
-                                    }
+                                    },
+                                    modifier = Modifier.testTag("planner_section_filter_option_$id")
                                 )
                             }
                         }
@@ -512,10 +543,14 @@ fun DayPlannerScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         style = MaterialTheme.typography.bodyMedium
                                     )
+                                    val qSecName = secMap[q.sectionId]?.name?.takeIf { it.isNotBlank() }
+                                    val secText = if (qSecName != null) "فقرة ${q.sectionId}: $qSecName" else "فقرة ${q.sectionId}"
                                     Text(
-                                        text = "فقرة ${q.sectionId} • ${q.questionType.labelAr}",
+                                        text = "$secText • ${q.questionType.labelAr}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     if (hasConflict) {
                                         val warnParts = buildList {

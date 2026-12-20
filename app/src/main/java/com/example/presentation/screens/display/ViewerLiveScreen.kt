@@ -136,7 +136,7 @@ fun ViewerLiveScreen(
                     return@LaunchedEffect
                 }
                 while (isActive) {
-                    val result = lanClient.fetchLanLiveState(parsed.baseUrl)
+                    val result = lanClient.fetchLanLiveState(parsed.baseUrl, parsed.tlsFingerprint)
                     val succeeded = result.isSuccess
                     result.fold(
                         onSuccess = { live ->

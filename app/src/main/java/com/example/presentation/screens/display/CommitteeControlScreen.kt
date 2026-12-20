@@ -100,7 +100,7 @@ fun CommitteeControlScreen(
         if (session.isLanMode) {
             val lanClient = container?.lanCommitteeClient ?: return@LaunchedEffect
             while (isActive) {
-                val res = lanClient.fetchLanLiveState(session.lanBaseUrl)
+                val res = lanClient.fetchLanLiveState(session.lanBaseUrl, session.tlsFingerprint)
                 val ok = res.isSuccess
                 res.onSuccess {
                     liveState = it

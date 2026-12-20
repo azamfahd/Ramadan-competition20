@@ -31,15 +31,23 @@ object LanWebTemplates {
             .btn:active { transform: scale(0.98); }
             .btn-tv { background: #f4c430; color: #052e21; }
             .btn-team { background: #ffffff; color: #0b6e4f; }
+            .btn-cert { display: none; margin-top: 8px; background: rgba(255,255,255,0.14); color: #f8faf9; font-size: 14px; border: 1px solid rgba(255,255,255,0.3); }
           </style>
         </head>
         <body>
           <div class="card">
             <h1>المسابقة الرمضانية</h1>
-            <p>شبكة محلية متزامنة بدون إنترنت. اختر نوع الشاشة للاتصال بالمسابقة:</p>
+            <p id="protoHint">شبكة محلية متزامنة بدون إنترنت. اختر نوع الشاشة للاتصال بالمسابقة:</p>
             <a class="btn btn-tv" href="/tv">📺 شاشة التلفاز / العرض الجماهيري</a>
             <a class="btn btn-team" href="/team">📱 هاتف رئيس الفريق (الجرس والإجابة)</a>
+            <a id="certLink" class="btn btn-cert" href="/cert.crt">🔒 تنزيل شهادة الأمان المحلية (.crt)</a>
           </div>
+          <script>
+            if (location.protocol === 'https:') {
+              document.getElementById('protoHint').textContent = 'اتصال محلي مشفر (HTTPS / WSS) بدون إنترنت. اختر نوع الشاشة:';
+              document.getElementById('certLink').style.display = 'block';
+            }
+          </script>
         </body>
         </html>
     """.trimIndent()
@@ -161,7 +169,14 @@ object LanWebTemplates {
               (s.teams || []).slice(0, 2).forEach(t => {
                 const div = document.createElement('div');
                 div.className = 'team-card' + (s.activeTeamName === t.name ? ' active' : '');
-                div.innerHTML = '<div class="team-name">' + escapeHtml(t.name) + '</div><div class="team-pts">' + t.totalPoints + '</div>';
+                const nameEl = document.createElement('div');
+                nameEl.className = 'team-name';
+                nameEl.textContent = t.name || '';
+                const ptsEl = document.createElement('div');
+                ptsEl.className = 'team-pts';
+                ptsEl.textContent = String(t.totalPoints ?? 0);
+                div.appendChild(nameEl);
+                div.appendChild(ptsEl);
                 scoresEl.appendChild(div);
               });
 
@@ -175,8 +190,18 @@ object LanWebTemplates {
 
               const hints = document.getElementById('hints');
               hints.innerHTML = '';
-              if (s.requiredLetter) hints.innerHTML += '<span class="pill">الحرف المطلوب: ' + escapeHtml(s.requiredLetter) + '</span>';
-              if (s.surahHint) hints.innerHTML += '<span class="pill">📖 ' + escapeHtml(s.surahHint) + '</span>';
+              if (s.requiredLetter) {
+                const p1 = document.createElement('span');
+                p1.className = 'pill';
+                p1.textContent = 'الحرف المطلوب: ' + s.requiredLetter;
+                hints.appendChild(p1);
+              }
+              if (s.surahHint) {
+                const p2 = document.createElement('span');
+                p2.className = 'pill';
+                p2.textContent = '📖 ' + s.surahHint;
+                hints.appendChild(p2);
+              }
 
               document.getElementById('qText').textContent = s.questionText || 'بانتظار عرض السؤال التالي...';
 
@@ -198,10 +223,7 @@ object LanWebTemplates {
               }
             }
 
-            function escapeHtml(str) {
-              return String(str || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
-            }
-
+            let ws = null;
             async function poll() {
               try {
                 const res = await fetch('/api/state');
@@ -209,8 +231,19 @@ object LanWebTemplates {
               } catch (_) {}
             }
 
+            function connectRealtime() {
+              try {
+                const wsProto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+                ws = new WebSocket(wsProto + location.host + '/api/ws');
+                ws.onmessage = e => { try { render(JSON.parse(e.data)); } catch (_) {} };
+                ws.onclose = () => { ws = null; setTimeout(connectRealtime, 2500); };
+                ws.onerror = () => { try { ws.close(); } catch (_) {} };
+              } catch (_) {}
+            }
+
             poll();
-            setInterval(poll, 1200);
+            connectRealtime();
+            setInterval(() => { if (!ws || ws.readyState !== 1) poll(); }, 1500);
             try {
               const es = new EventSource('/api/events');
               es.onmessage = e => { try { render(JSON.parse(e.data)); } catch (_) {} };
@@ -284,7 +317,7 @@ object LanWebTemplates {
             <label>اختر الفريق:</label>
             <select id="teamSelect"></select>
             <label>رمز الجلسة (PIN) الظاهر لدى المنظم:</label>
-            <input id="pinInput" type="number" inputmode="numeric" placeholder="أدخل الرمز المكون من 4 أرقام" />
+            <input id="pinInput" type="number" inputmode="numeric" placeholder="أدخل الرمز المكون من 6 أرقام غير مكررة" />
             <button class="btn btn-primary" onclick="joinSession()">دخول للجلسة</button>
             <div id="joinMsg" class="status-msg err-msg"></div>
           </div>
@@ -312,8 +345,8 @@ object LanWebTemplates {
           </div>
 
           <script>
-            let myPin = localStorage.getItem('rm_pin') || '';
-            let myTeamId = Number(localStorage.getItem('rm_team')) || 0;
+            let myPin = sessionStorage.getItem('rm_pin') || '';
+            let myTeamId = Number(sessionStorage.getItem('rm_team')) || 0;
             let joined = false;
             let lastQuestionText = '';
 
@@ -337,8 +370,8 @@ object LanWebTemplates {
                 }
                 myPin = pin;
                 myTeamId = teamId;
-                localStorage.setItem('rm_pin', myPin);
-                localStorage.setItem('rm_team', String(myTeamId));
+                sessionStorage.setItem('rm_pin', myPin);
+                sessionStorage.setItem('rm_team', String(myTeamId));
                 joined = true;
                 document.getElementById('joinCard').style.display = 'none';
                 document.getElementById('consoleArea').style.display = 'flex';
@@ -414,7 +447,14 @@ object LanWebTemplates {
               (s.teams || []).slice(0, 2).forEach(t => {
                 const d = document.createElement('div');
                 d.className = 'score-pill' + (t.id === myTeamId ? ' mine' : '');
-                d.innerHTML = '<div style="font-weight:700">' + t.name + '</div><div class="pts">' + t.totalPoints + '</div>';
+                const n = document.createElement('div');
+                n.style.fontWeight = '700';
+                n.textContent = t.name || '';
+                const p = document.createElement('div');
+                p.className = 'pts';
+                p.textContent = String(t.totalPoints ?? 0);
+                d.appendChild(n);
+                d.appendChild(p);
                 scoresEl.appendChild(d);
               });
 
@@ -469,6 +509,7 @@ object LanWebTemplates {
               }
             }
 
+            let ws = null;
             async function poll() {
               try {
                 const res = await fetch('/api/state');
@@ -476,8 +517,19 @@ object LanWebTemplates {
               } catch (_) {}
             }
 
+            function connectRealtime() {
+              try {
+                const wsProto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+                ws = new WebSocket(wsProto + location.host + '/api/ws');
+                ws.onmessage = e => { try { render(JSON.parse(e.data)); } catch (_) {} };
+                ws.onclose = () => { ws = null; setTimeout(connectRealtime, 2500); };
+                ws.onerror = () => { try { ws.close(); } catch (_) {} };
+              } catch (_) {}
+            }
+
             poll();
-            setInterval(poll, 1000);
+            connectRealtime();
+            setInterval(() => { if (!ws || ws.readyState !== 1) poll(); }, 1200);
             try {
               const es = new EventSource('/api/events');
               es.onmessage = e => { try { render(JSON.parse(e.data)); } catch (_) {} };

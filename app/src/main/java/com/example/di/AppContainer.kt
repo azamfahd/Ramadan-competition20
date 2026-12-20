@@ -4,7 +4,9 @@ import android.content.Context
 import com.example.R
 import com.example.data.audio.QuizAudioPlayer
 import com.example.data.network.LanClientRepository
+import com.example.data.network.LanNsdDiscoveryManager
 import com.example.data.network.LanSessionManager
+import com.example.data.network.LocalTlsCertificateManager
 import com.example.data.preferences.LocalTrialManager
 import com.example.data.repository.ActivationRepository
 import com.example.presentation.screens.display.AudienceDisplayStateHolder
@@ -71,11 +73,22 @@ class AppContainer(context: Context) {
         )
     }
 
+    private val lanNsdDiscoveryManagerLazy = lazy {
+        LanNsdDiscoveryManager(appContext)
+    }
+    val lanNsdDiscoveryManager: LanNsdDiscoveryManager by lanNsdDiscoveryManagerLazy
+
+    private val localTlsCertificateManagerLazy = lazy {
+        LocalTlsCertificateManager(appContext)
+    }
+
     private val lanSessionManagerLazy = lazy {
         LanSessionManager(
             audienceHolder = audienceDisplayHolder,
             audioPlayer = quizAudioPlayer,
-            settingsRepository = repositories.settingsRepository
+            settingsRepository = repositories.settingsRepository,
+            nsdManager = lanNsdDiscoveryManager,
+            tlsCertManager = localTlsCertificateManagerLazy.value
         )
     }
     val lanSessionManager: LanSessionManager by lanSessionManagerLazy
@@ -86,9 +99,20 @@ class AppContainer(context: Context) {
         com.example.data.network.LanCommitteeClient()
     }
 
+    val importDraftStorage: com.example.data.io.ImportDraftStorage by lazy {
+        com.example.data.io.ImportDraftStorage(appContext)
+    }
+
+    val geminiQuestionExtractor: com.example.data.ai.GeminiQuestionExtractor by lazy {
+        com.example.data.ai.GeminiQuestionExtractor()
+    }
+
     fun releaseActiveResources() {
         if (lanSessionManagerLazy.isInitialized()) {
             runCatching { lanSessionManagerLazy.value.stopServer() }
+        }
+        if (lanNsdDiscoveryManagerLazy.isInitialized()) {
+            runCatching { lanNsdDiscoveryManagerLazy.value.shutdown() }
         }
         if (quizAudioPlayerLazy.isInitialized()) {
             runCatching { quizAudioPlayerLazy.value.release() }

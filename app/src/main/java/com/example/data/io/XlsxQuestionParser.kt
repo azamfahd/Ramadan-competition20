@@ -148,6 +148,114 @@ class XlsxQuestionParser : QuestionParser {
         return ParseResult(valid, errors)
     }
 
+    fun parseBytesForReview(
+        bytes: ByteArray,
+        smartClassify: Boolean = true
+    ): List<com.example.domain.model.QuestionReviewItem> {
+        val result = parseBytes(bytes, smartClassify = smartClassify)
+        if (result.errors.isEmpty()) {
+            return result.valid.map { parsed ->
+                QuestionQualityAndDedupEngine.evaluateItem(
+                    raw = parsed.data,
+                    sourceLabel = "صف Excel ${parsed.rowNumber}"
+                )
+            }
+        }
+        // Fallback: re-read worksheet rows directly so rows missing answer/section appear in Review Inbox
+        val sheets = readWorksheetRows(bytes)
+        if (sheets.size < 2) {
+            return result.valid.map { parsed ->
+                QuestionQualityAndDedupEngine.evaluateItem(
+                    raw = parsed.data,
+                    sourceLabel = "صف Excel ${parsed.rowNumber}"
+                )
+            }
+        }
+        val headers = sheets[0].map { it.trim().lowercase() }
+        fun findCol(vararg aliases: String): Int =
+            headers.indexOfFirst { h -> aliases.any { a -> h == a || h.contains(a) } }
+
+        val idxSection = findCol("section_id", "section", "فقرة", "الفقرة")
+        val idxAxis = findCol("axis_name", "axis", "محور", "المحور")
+        val idxText = findCol("question_text", "question", "text", "سؤال", "السؤال")
+        val idxAnswer = findCol("correct_answer", "answer", "إجابة", "الاجابة", "الإجابة", "الإجابة الصحيحة")
+        val idxType = findCol("question_type", "type", "نوع", "النوع")
+        val idxCategory = findCol("category", "تصنيف", "التصنيف", "موضوع")
+        val idxOpt1 = findCol("option_1", "option1", "opt1", "خيار1", "خيار 1", "أ")
+        val idxOpt2 = findCol("option_2", "option2", "opt2", "خيار2", "خيار 2", "ب")
+        val idxOpt3 = findCol("option_3", "option3", "opt3", "خيار3", "خيار 3", "ج")
+        val idxOpt4 = findCol("option_4", "option4", "opt4", "خيار4", "خيار 4", "د")
+        val idxCorrectOpt = findCol("correct_option", "correct_index", "رقم الخيار")
+        val idxLetter = findCol("required_letter", "letter", "حرف", "الحرف")
+        val idxSurah = findCol("surah_name", "surah", "سورة", "السورة")
+        val idxAyah = findCol("ayah_number", "ayah", "آية", "اية")
+        val idxExplanation = findCol("explanation", "شرح", "توضيح")
+        val idxRef = findCol("source_reference", "source", "مرجع", "المصدر")
+        val idxDifficulty = findCol("difficulty", "صعوبة", "المستوى")
+        val idxPoints = findCol("points", "نقاط", "النقاط")
+        val idxDay = findCol("day", "day_id", "يوم", "اليوم")
+        if (idxText == -1) return emptyList()
+
+        return sheets.drop(1).mapIndexedNotNull { i, row ->
+            fun col(idx: Int): String? =
+                if (idx in row.indices) row[idx].trim().takeIf { it.isNotEmpty() } else null
+            val text = col(idxText).orEmpty()
+            val options = listOfNotNull(col(idxOpt1), col(idxOpt2), col(idxOpt3), col(idxOpt4))
+            val correctOptRaw = col(idxCorrectOpt)?.toDoubleOrNull()?.toInt()
+            val rawAnswer = col(idxAnswer) ?: correctOptRaw
+                ?.takeIf { (it - 1) in options.indices }
+                ?.let { options[it - 1] }
+                .orEmpty()
+            if (text.isBlank() && rawAnswer.isBlank() && options.isEmpty()) return@mapIndexedNotNull null
+            val explicitSec = col(idxSection)?.toDoubleOrNull()?.toInt()?.takeIf { it in 1..9 }
+            val explicitPoints = col(idxPoints)?.toDoubleOrNull()?.toInt()
+            val baseImport = QuestionImport(
+                sectionId = explicitSec ?: 0,
+                axisName = if (explicitSec == 1) col(idxAxis) else null,
+                text = text,
+                correctAnswer = rawAnswer,
+                difficulty = (col(idxDifficulty)?.toDoubleOrNull()?.toInt() ?: 1).coerceIn(1, 3),
+                points = (explicitPoints ?: defaultPointsFor(explicitSec ?: 0)).coerceAtLeast(1),
+                questionType = SmartQuestionClassifier.parseQuestionType(col(idxType)) ?: QuestionType.DIRECT,
+                category = col(idxCategory) ?: QuestionCategories.defaults.first(),
+                options = options,
+                correctOptionIndex = correctOptRaw?.let { it - 1 }?.takeIf { it in options.indices },
+                requiredLetter = col(idxLetter),
+                surahName = col(idxSurah),
+                ayahNumber = col(idxAyah),
+                explanation = col(idxExplanation),
+                sourceReference = col(idxRef),
+                targetDayId = col(idxDay)?.toDoubleOrNull()?.toInt()?.takeIf { it in 1..30 }
+            )
+            val enriched = SmartQuestionClassifier.enrich(
+                raw = baseImport,
+                allowInferSection = (explicitSec == null),
+                smartClassify = smartClassify
+            ).let { q -> if (explicitPoints == null) q.copy(points = defaultPointsFor(q.sectionId)) else q }
+            QuestionQualityAndDedupEngine.evaluateItem(
+                raw = enriched,
+                sourceLabel = "صف Excel ${i + 2}",
+                sectionUncertainFlag = (explicitSec == null && enriched.questionType == QuestionType.DIRECT)
+            )
+        }
+    }
+
+    private fun readWorksheetRows(bytes: ByteArray): List<List<String>> {
+        val entries = HashMap<String, ByteArray>()
+        ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                entries[entry.name] = zis.readBytes()
+                entry = zis.nextEntry
+            }
+        }
+        val sharedStrings = entries["xl/sharedStrings.xml"]?.let(::parseSharedStrings).orEmpty()
+        val sheetBytes = entries["xl/worksheets/sheet1.xml"]
+            ?: entries.entries.firstOrNull { it.key.startsWith("xl/worksheets/sheet") && it.key.endsWith(".xml") }?.value
+            ?: return emptyList()
+        return parseSheetRows(sheetBytes, sharedStrings)
+    }
+
     private fun parseSharedStrings(bytes: ByteArray): List<String> {
         val result = mutableListOf<String>()
         val factory = XmlPullParserFactory.newInstance()

@@ -12,16 +12,13 @@ import com.example.domain.usecase.contestant.SetLeaderUseCase
 import com.example.domain.usecase.contestant.UpdateContestantUseCase
 import com.example.domain.usecase.export.ExportReportUseCase
 import com.example.domain.usecase.leaderboard.GetDayReportUseCase
-import com.example.domain.usecase.leaderboard.GetRankedLeaderboardUseCase
 import com.example.domain.usecase.question.AddQuestionUseCase
 import com.example.domain.usecase.question.DeleteQuestionUseCase
 import com.example.domain.usecase.question.GetQuestionUseCase
 import com.example.domain.usecase.question.GetQuestionsUseCase
 import com.example.domain.usecase.question.ImportQuestionsUseCase
 import com.example.domain.usecase.question.UpdateQuestionUseCase
-import com.example.domain.usecase.score.GetContestantTotalUseCase
 import com.example.domain.usecase.score.GetLeaderboardUseCase
-import com.example.domain.usecase.score.GetTeamTotalUseCase
 import com.example.domain.usecase.session.FinishDayUseCase
 import com.example.domain.usecase.session.GetAnswersForDayUseCase
 import com.example.domain.usecase.session.GetDayUseCase
@@ -30,7 +27,6 @@ import com.example.domain.usecase.session.GetSectionsUseCase
 import com.example.domain.usecase.session.ReorderSectionsUseCase
 import com.example.domain.usecase.session.ResetSectionsToDefaultUseCase
 import com.example.domain.usecase.session.StartDayUseCase
-import com.example.domain.usecase.session.SubmitAnswerUseCase
 import com.example.domain.usecase.session.SubmitSection3AnswerUseCase
 import com.example.domain.usecase.session.SubmitSection4AnswerUseCase
 import com.example.domain.usecase.session.SubmitSection4RoundUseCase
@@ -42,7 +38,6 @@ import com.example.domain.usecase.session.SubmitSection8QuranResultUseCase
 import com.example.domain.usecase.session.SubmitSection8TransferUseCase
 import com.example.domain.usecase.session.SubmitSection9ResultUseCase
 import com.example.domain.usecase.session.SubmitSessionAnswerUseCase
-import com.example.domain.usecase.session.UndoLastActionUseCase
 import com.example.domain.usecase.session.UndoLastAnswerUseCase
 import com.example.domain.usecase.session.UpdateCurrentSectionUseCase
 import com.example.domain.usecase.session.UpdateSectionUseCase
@@ -86,7 +81,6 @@ class UseCaseModule(repos: RepositoryModule) {
     val finishDay = FinishDayUseCase(repos.dayRepository)
     val updateCurrentSection = UpdateCurrentSectionUseCase(repos.dayRepository)
     val updateSessionAxis = UpdateSessionAxisUseCase(repos.dayRepository)
-    val submitAnswer = SubmitAnswerUseCase(repos.scoreEngine)
     val submitSessionAnswer = SubmitSessionAnswerUseCase(repos.sessionRepository)
     val submitSection3 = SubmitSection3AnswerUseCase(repos.sessionRepository)
     val submitSection4 = SubmitSection4AnswerUseCase(repos.sessionRepository)
@@ -99,13 +93,9 @@ class UseCaseModule(repos: RepositoryModule) {
     val submitSection8Transfer = SubmitSection8TransferUseCase(repos.sessionRepository)
     val submitSection9 = SubmitSection9ResultUseCase(repos.sessionRepository)
     val undoLastAnswer = UndoLastAnswerUseCase(repos.sessionRepository)
-    val undoLastAction = UndoLastActionUseCase(repos.scoreRepository, repos.scoreEngine)
     val getAnswersForDay = GetAnswersForDayUseCase(repos.sessionRepository)
 
-    val getTeamTotal = GetTeamTotalUseCase(repos.scoreRepository)
-    val getContestantTotal = GetContestantTotalUseCase(repos.scoreRepository)
     val getLeaderboard = GetLeaderboardUseCase(repos.teamRepository, repos.contestantRepository)
-    val getRankedLeaderboard = GetRankedLeaderboardUseCase(repos.leaderboardRepository)
     val getDayReport = GetDayReportUseCase(repos.leaderboardRepository)
 
     val exportReport by lazy { ExportReportUseCase(repos.exportRepository) }

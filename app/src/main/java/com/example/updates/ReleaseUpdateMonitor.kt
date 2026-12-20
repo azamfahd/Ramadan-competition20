@@ -22,6 +22,7 @@ import androidx.work.WorkerParameters
 import com.example.BuildConfig
 import com.example.MainActivity
 import com.example.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -206,6 +207,8 @@ object ReleaseUpdateMonitor {
 
                 maybeShowSystemNotification(appContext, latest)
                 UpdateCheckResult.UpdateAvailable(latest)
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Exception) {
                 UpdateCheckResult.Failed("تعذر الاتصال بخادم التحديثات. تحقق من اتصال الإنترنت وحاول لاحقاً.")
             } finally {

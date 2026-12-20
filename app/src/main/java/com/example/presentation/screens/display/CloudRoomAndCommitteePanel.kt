@@ -216,7 +216,7 @@ fun CloudRoomAndCommitteePanel(
         val nextLive = !isLive
         scope.launch {
             isWorking = true
-            lanManager.setBroadcastLive(nextLive)
+            lanManager.setBroadcastLive(nextLive || lanManager.status.value.isRunning)
             roomPrefs.setCloudLive(nextLive)
             val snap = container.audienceDisplayHolder.snapshot.value
             val updateRes = roomRepo.updateRoomBroadcastState(
@@ -258,11 +258,11 @@ fun CloudRoomAndCommitteePanel(
             BroadcastLinkParser.buildDeepLinkUrl(activeRoomId, localState.broadcastToken)
         } else ""
         val shareText = buildString {
-            appendLine("🌙 بيانات البث المباشر — المسابقة الرمضانية")
-            if (activeRoomId.isNotBlank()) appendLine("معرف قاعدة البيانات: $activeRoomId")
-            if (cloudUrl.isNotBlank()) appendLine("رابط البث السحابي: $cloudUrl")
+            appendLine("🌙 بيانات البث المباشر الخارجي — المسابقة الرمضانية")
+            if (activeRoomId.isNotBlank()) appendLine("معرف الغرفة: $activeRoomId")
+            if (cloudUrl.isNotBlank()) appendLine("رابط البث الخارجي (عبر الإنترنت): $cloudUrl")
             if (deepLink.isNotBlank()) appendLine("رابط فتح مباشر داخل التطبيق: $deepLink")
-            if (!lanTvUrl.isNullOrBlank()) appendLine("رابط البث المحلي (Wi-Fi / TV): $lanTvUrl")
+            appendLine("⚠️ تنبيه أمني: رابط الغرفة خاص بالحضور والمصرّح لهم فقط — لا تشاركه علناً.")
         }
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -321,12 +321,12 @@ fun CloudRoomAndCommitteePanel(
                         )
                         Column {
                             Text(
-                                text = "معرف قاعدة البيانات والبث السحابي",
+                                text = "البث الخارجي السحابي (عبر الإنترنت)",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "يولّده المدير عشوائياً ويراقبه مالك البرنامج",
+                                text = "بث متزامن لحظياً مع العرض المحلي ويشرف عليه مالك البرنامج",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -671,6 +671,7 @@ fun CloudRoomAndCommitteePanel(
                                         appendLine("رابط البث: $cloudUrl")
                                         if (!lanTvUrl.isNullOrBlank()) appendLine("رابط الشبكة المحلية: $lanTvUrl")
                                         appendLine("رمز التحقق (PIN): $pinCode")
+                                        appendLine("⚠️ تنبيه: احتفظ برمز التحقق ورابط الغرفة داخل نطاق القاعة فقط.")
                                     }
                                     clipboard.setText(AnnotatedString(invite))
                                     onMessage("تم نسخ بطاقة دخول $memberName")
@@ -903,7 +904,7 @@ private fun CommitteeMemberDialog(
                             }
                         },
                         label = {
-                            Text(if (existing == null) "رمز PIN (4-6 أرقام)" else "تغيير PIN (اختياري)")
+                            Text(if (existing == null) "رمز PIN (6 أرقام غير مكررة)" else "تغيير PIN إلى 6 أرقام غير مكررة (اختياري)")
                         },
                         leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -917,6 +918,12 @@ private fun CommitteeMemberDialog(
                         Icon(Icons.Filled.Refresh, contentDescription = "توليد PIN عشوائي")
                     }
                 }
+
+                Text(
+                    text = "يُفضّل استخدام رمز من 6 أرقام غير مكررة وعدم مشاركة رابط الغرفة علناً خارج القاعة.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
                 Text("الصلاحيات الممنوحة لهذا العضو:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
 
@@ -946,10 +953,14 @@ private fun CommitteeMemberDialog(
                 onClick = {
                     val cleanName = name.trim()
                     val cleanPin = pin.trim()
+                    val pinError = when {
+                        existing == null -> RoomSecurityCrypto.validateStrongSixDigitPin(cleanPin)
+                        cleanPin.isNotBlank() -> RoomSecurityCrypto.validateStrongSixDigitPin(cleanPin)
+                        else -> null
+                    }
                     when {
                         cleanName.isBlank() -> error = "أدخل اسم العضو."
-                        existing == null && !cleanPin.matches(Regex("^\\d{4,6}$")) -> error = "أدخل رمز PIN من 4 إلى 6 أرقام."
-                        existing != null && cleanPin.isNotBlank() && !cleanPin.matches(Regex("^\\d{4,6}$")) -> error = "رمز PIN يجب أن يكون 4 إلى 6 أرقام."
+                        pinError != null -> error = pinError
                         else -> onSave(cleanName, cleanPin, perms)
                     }
                 },

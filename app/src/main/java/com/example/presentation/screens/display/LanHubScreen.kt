@@ -1,6 +1,9 @@
 package com.example.presentation.screens.display
 
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,11 +27,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tv
@@ -61,9 +67,11 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.RamadanQuizApp
 import com.example.data.network.LanSessionManager
@@ -71,11 +79,15 @@ import com.example.presentation.common.components.AppTopBar
 import com.example.presentation.common.components.ScreenGuideCard
 import com.example.presentation.common.components.ScreenHelpIconButton
 import com.example.presentation.theme.ErrorCrimson
+import com.example.presentation.theme.GoldBurnished
 import com.example.presentation.theme.SuccessGreen
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class LanHubTab {
-    BROADCAST,
+    LOCAL,
+    EXTERNAL,
     COMMITTEE
 }
 
@@ -90,9 +102,9 @@ fun LanHubScreen(
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var activeTabName by rememberSaveable { mutableStateOf(LanHubTab.BROADCAST.name) }
+    var activeTabName by rememberSaveable { mutableStateOf(LanHubTab.LOCAL.name) }
     val activeTab = remember(activeTabName) {
-        LanHubTab.entries.firstOrNull { it.name == activeTabName } ?: LanHubTab.BROADCAST
+        LanHubTab.entries.firstOrNull { it.name == activeTabName } ?: LanHubTab.LOCAL
     }
 
     if (sessionManager == null) {
@@ -126,6 +138,10 @@ fun LanHubScreen(
             status.localBroadcastCode?.let { appendLine("رمز البث المحلي للتطبيق: $it") }
             status.tvUrl?.let { appendLine("رابط شاشة التلفاز / العرض (TV): $it") }
             status.baseUrl?.let { appendLine("عنوان الخادم المحلي: $it") }
+            if (status.useHttps) {
+                status.certUrl?.let { appendLine("شهادة الأمان للمتصفح: $it") }
+            }
+            appendLine("⚠️ تنبيه: هذه الروابط خاصة بنطاق القاعة والحضور فقط — يُرجى عدم مشاركتها علناً.")
         }
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -135,6 +151,28 @@ fun LanHubScreen(
             context.startActivity(Intent.createChooser(intent, "مشاركة روابط البث للمشاهدين"))
         }.onFailure {
             copyAndNotify("روابط البث للمشاهدين", shareText)
+        }
+    }
+
+    fun shareCertificateFile() {
+        scope.launch {
+            val file = withContext(Dispatchers.IO) { sessionManager.exportCertificateFile() }
+            if (file == null) {
+                snackbarHostState.showSnackbar("تعذر تصدير ملف الشهادة المحلية")
+                return@launch
+            }
+            runCatching {
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/x-x509-ca-cert"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "شهادة الأمان المحلية - المسابقة الرمضانية")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(intent, "تثبيت أو مشاركة شهادة HTTPS المحلية"))
+            }.onFailure {
+                status.certUrl?.let { copyAndNotify("رابط تنزيل الشهادة", it) }
+            }
         }
     }
 
@@ -178,7 +216,7 @@ fun LanHubScreen(
                     .fillMaxSize()
                     .widthIn(max = 720.dp)
             ) {
-                // Sleek 2-tab pill bar pinned above content
+                // Sleek 3-tab pill bar separating Local Wi-Fi, External Cloud, and Committee
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -194,18 +232,28 @@ fun LanHubScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         LanHubTabPill(
-                            label = "البث للمشاهدين",
-                            subtitle = if (status.isRunning) "محلي نشط" else "سحابي ومحلي",
-                            icon = Icons.Filled.Tv,
-                            selected = activeTab == LanHubTab.BROADCAST,
-                            onClick = { activeTabName = LanHubTab.BROADCAST.name },
+                            label = "محلي Wi-Fi",
+                            subtitle = if (status.isRunning) "نشط الآن" else "بدون إنترنت",
+                            icon = Icons.Filled.Wifi,
+                            selected = activeTab == LanHubTab.LOCAL,
+                            onClick = { activeTabName = LanHubTab.LOCAL.name },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("lan_tab_broadcast")
                         )
                         LanHubTabPill(
-                            label = "لجنة التحكيم",
-                            subtitle = "الأعضاء والصلاحيات",
+                            label = "بث خارجي",
+                            subtitle = "عبر الإنترنت",
+                            icon = Icons.Filled.Tv,
+                            selected = activeTab == LanHubTab.EXTERNAL,
+                            onClick = { activeTabName = LanHubTab.EXTERNAL.name },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("lan_tab_external")
+                        )
+                        LanHubTabPill(
+                            label = "التحكيم",
+                            subtitle = "الأعضاء",
                             icon = Icons.Filled.Gavel,
                             selected = activeTab == LanHubTab.COMMITTEE,
                             onClick = { activeTabName = LanHubTab.COMMITTEE.name },
@@ -228,27 +276,15 @@ fun LanHubScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         when (currentTab) {
-                            LanHubTab.BROADCAST -> {
+                            LanHubTab.LOCAL -> {
                                 item {
                                     ScreenGuideCard(
-                                        title = "البث المباشر للمشاهدين والتلفاز",
-                                        summary = "يمكنك البث عبر الإنترنت لكل المشاهدين أو محلياً عبر شبكة Wi-Fi بدون إنترنت، مع عرض السؤال والعداد دون كشف الإجابة.",
+                                        title = "البث المحلي داخل القاعة (بدون إنترنت)",
+                                        summary = "يبث الأسئلة والمؤقت والنقاط عبر Wi-Fi أو التلفاز الذكي وشاشة الجهاز بدون إنترنت، ويعرض نفس الشاشة المتزامنة مع البث الخارجي لحظياً.",
                                         bullets = listOf(
-                                            "1) ولّد معرف قاعدة البيانات ورابط البث السحابي ثم اضغط تشغيل البث المباشر.",
-                                            "2) شغّل البث المحلي لعرض رابط التلفاز الذكي (TV) ورمز البث المحلي (LB-...)."
+                                            "1) شغّل البث المحلي لعرض رمز الدخول السريع (LB-...) ورابط التلفاز (TV).",
+                                            "2) أي مشاهد أو عضو لجنة يدخل بالرمز (LB-...) يرى نفس العرض ولا يحتاج لإدخال معرف قاعدة البيانات."
                                         )
-                                    )
-                                }
-
-                                item {
-                                    CloudRoomAndCommitteePanel(
-                                        lanTvUrl = status.tvUrl,
-                                        section = CloudPanelSection.BROADCAST_ONLY,
-                                        onMessage = { msg ->
-                                            scope.launch {
-                                                snackbarHostState.showSnackbar(msg)
-                                            }
-                                        }
                                     )
                                 }
 
@@ -326,6 +362,84 @@ fun LanHubScreen(
                                                         color = ErrorCrimson,
                                                         style = MaterialTheme.typography.bodySmall,
                                                         modifier = Modifier.padding(10.dp)
+                                                    )
+                                                }
+                                            }
+
+                                            val onTrustedLocalWifi = remember(context, status.hostIp) {
+                                                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                                                val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+                                                caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true ||
+                                                    caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true ||
+                                                    (!status.hostIp.isNullOrBlank() && status.hostIp != "127.0.0.1")
+                                            }
+
+                                            LanProtocolSelector(
+                                                useHttps = status.useHttps,
+                                                onSelectHttps = { enabled -> sessionManager.setProtocolHttps(enabled) }
+                                            )
+
+                                            if (status.isRunning) {
+                                                Surface(
+                                                    color = SuccessGreen.copy(alpha = 0.1f),
+                                                    border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.4f)),
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(10.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.CheckCircle,
+                                                            contentDescription = null,
+                                                            tint = SuccessGreen,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                        Text(
+                                                            text = if (status.nsdRegistered && !status.nsdServiceName.isNullOrBlank()) {
+                                                                "الاكتشاف التلقائي نشط (mDNS): يظهر «${status.nsdServiceName}» تلقائياً في أجهزة اللجنة والفرق والمشاهدين على نفس شبكة Wi-Fi."
+                                                            } else {
+                                                                "الاكتشاف التلقائي على Wi-Fi (mDNS) مفعّل — ستظهر المسابقة في أجهزة الحضور على نفس الشبكة دون الحاجة للكتابة."
+                                                            },
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            Surface(
+                                                color = if (onTrustedLocalWifi) GoldBurnished.copy(alpha = 0.09f)
+                                                else ErrorCrimson.copy(alpha = 0.09f),
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (onTrustedLocalWifi) GoldBurnished.copy(alpha = 0.4f)
+                                                    else ErrorCrimson.copy(alpha = 0.4f)
+                                                ),
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(10.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.Top
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (status.useHttps) Icons.Filled.Lock else Icons.Filled.Security,
+                                                        contentDescription = null,
+                                                        tint = if (onTrustedLocalWifi) GoldBurnished else ErrorCrimson,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Text(
+                                                        text = if (status.useHttps) {
+                                                            "الوضع المشفر (HTTPS + WSS): يُشفّر الاتصال محلياً بشهادة ذاتية التوقيع دون إنترنت. يتحقق التطبيق من بصمة الشهادة تلقائياً، وللمتصفحات الحديثة يمكنك مشاركة ملف الشهادة (.crt) أدناه."
+                                                        } else {
+                                                            "أمان الشبكة المحلية: وضع HTTP السريع بدون شهادات هو الأنسب للقاعات المغلقة والتلفاز الذكي؛ استخدم شبكة Wi-Fi خاصة وتجنّب الشبكات العامة المفتوحة، أو فعّل HTTPS+WSS أعلاه عند الحاجة."
+                                                        },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurface
                                                     )
                                                 }
                                             }
@@ -410,12 +524,53 @@ fun LanHubScreen(
                                                 }
                                                 status.baseUrl?.let { base ->
                                                     LocalUrlCopyRow(
-                                                        icon = Icons.Filled.Wifi,
-                                                        title = "عنوان الخادم المحلي المباشر",
+                                                        icon = if (status.useHttps) Icons.Filled.Lock else Icons.Filled.Wifi,
+                                                        title = if (status.useHttps) "عنوان الخادم المحلي المشفر (HTTPS)" else "عنوان الخادم المحلي المباشر",
                                                         url = base,
                                                         testTag = "lan_copy_base_url_button",
                                                         onCopy = { copyAndNotify("عنوان الخادم", base) }
                                                     )
+                                                }
+                                                status.wsUrl?.let { ws ->
+                                                    LocalUrlCopyRow(
+                                                        icon = Icons.Filled.Wifi,
+                                                        title = if (status.useHttps) "قناة التحديث الفوري (WSS الآمنة)" else "قناة التحديث الفوري (WebSocket)",
+                                                        url = ws,
+                                                        testTag = "lan_copy_ws_url_button",
+                                                        onCopy = { copyAndNotify("رابط WebSocket", ws) }
+                                                    )
+                                                }
+                                                if (status.useHttps && !status.shortTlsFingerprint.isNullOrBlank()) {
+                                                    Surface(
+                                                        shape = MaterialTheme.shapes.medium,
+                                                        color = SuccessGreen.copy(alpha = 0.08f),
+                                                        border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.35f)),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier.padding(12.dp),
+                                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "بصمة شهادة الجلسة (SHA-256): ${status.shortTlsFingerprint}",
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                fontFamily = FontFamily.Monospace,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = SuccessGreen
+                                                            )
+                                                            OutlinedButton(
+                                                                onClick = { shareCertificateFile() },
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .height(48.dp)
+                                                                    .testTag("lan_share_cert_button")
+                                                            ) {
+                                                                Icon(Icons.Filled.Security, contentDescription = null)
+                                                                Spacer(Modifier.width(8.dp))
+                                                                Text("مشاركة / تثبيت شهادة الأمان للمتصفحات (.crt)")
+                                                            }
+                                                        }
+                                                    }
                                                 }
 
                                                 OutlinedButton(
@@ -485,6 +640,31 @@ fun LanHubScreen(
                                 }
                             }
 
+                            LanHubTab.EXTERNAL -> {
+                                item {
+                                    ScreenGuideCard(
+                                        title = "البث الخارجي عبر الإنترنت",
+                                        summary = "يتيح للمشاهدين وأعضاء اللجنة خارج القاعة المتابعة عبر الإنترنت بنفس العرض المتزامن تماماً مع البث المحلي (Wi-Fi) ونفس جرس السرعة والنقاط.",
+                                        bullets = listOf(
+                                            "1) ولّد معرف الغرفة ورابط البث الخارجي ثم اضغط تشغيل البث المباشر.",
+                                            "2) يرى المشاهد عبر الإنترنت والمشاهد عبر الشبكة المحلية نفس السؤال والمؤقت في نفس اللحظة."
+                                        )
+                                    )
+                                }
+
+                                item {
+                                    CloudRoomAndCommitteePanel(
+                                        lanTvUrl = null,
+                                        section = CloudPanelSection.BROADCAST_ONLY,
+                                        onMessage = { msg ->
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(msg)
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+
                             LanHubTab.COMMITTEE -> {
                                 item {
                                     ScreenGuideCard(
@@ -492,7 +672,7 @@ fun LanHubScreen(
                                         summary = "يمكنك إدارة المسابقة بمفردك أو إضافة أعضاء لجنة التحكيم برمز PIN وتحديد صلاحية كل عضو للتحكم في الجلسة أو الأسئلة أو النقاط.",
                                         bullets = listOf(
                                             "• يتصل العضو من زر (طلب التفعيل والإدارة ← لجنة التحكيم) في بوابة الدخول.",
-                                            "• يدعم الاتصال السحابي أو المحلي بلصق رابط/رمز البث المحلي (LB-...)."
+                                            "• إذا أدخل العضو الرمز المحلي (LB-...) فلن يحتاج لإدخال معرف قاعدة البيانات؛ والعمل متزامن في كلتا الحالتين."
                                         )
                                     )
                                 }
@@ -501,7 +681,7 @@ fun LanHubScreen(
                                     CloudRoomAndCommitteePanel(
                                         lanTvUrl = status.tvUrl,
                                         section = CloudPanelSection.COMMITTEE_ONLY,
-                                        onOpenBroadcastTab = { activeTabName = LanHubTab.BROADCAST.name },
+                                        onOpenBroadcastTab = { activeTabName = LanHubTab.EXTERNAL.name },
                                         onMessage = { msg ->
                                             scope.launch {
                                                 snackbarHostState.showSnackbar(msg)
@@ -612,6 +792,92 @@ internal fun LocalUrlCopyRow(
                     .testTag(testTag)
             ) {
                 Icon(Icons.Filled.ContentCopy, contentDescription = "نسخ $title")
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LanProtocolSelector(
+    useHttps: Boolean,
+    onSelectHttps: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = "بروتوكول البث المحلي (HTTP سريع / HTTPS+WSS اختياري)",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                onClick = { onSelectHttps(false) },
+                shape = RoundedCornerShape(12.dp),
+                color = if (!useHttps) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    width = if (!useHttps) 1.5.dp else 1.dp,
+                    color = if (!useHttps) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag("lan_protocol_http_button")
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "HTTP سريع",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (!useHttps) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "بدون شهادات (افتراضي)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (!useHttps) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Surface(
+                onClick = { onSelectHttps(true) },
+                shape = RoundedCornerShape(12.dp),
+                color = if (useHttps) SuccessGreen else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    width = if (useHttps) 1.5.dp else 1.dp,
+                    color = if (useHttps) SuccessGreen else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag("lan_protocol_https_button")
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "HTTPS + WSS",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (useHttps) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "تشفير محلي اختياري",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (useHttps) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }

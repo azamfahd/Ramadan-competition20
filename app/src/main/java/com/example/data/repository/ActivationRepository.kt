@@ -465,6 +465,8 @@ class ActivationRepository(
                 email = email,
                 deviceSignatureKey = deviceSignatureKey
             )
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             return@withContext AccountVerificationResult.Error(describeFirestoreFailure(e))
         }
@@ -511,6 +513,11 @@ class ActivationRepository(
         try {
             withTimeout(SDK_TIMEOUT_MS) {
                 activationsCollection.document(docId).update(updates).await()
+            }
+        } catch (ce: CancellationException) {
+            if (ce !is TimeoutCancellationException) throw ce
+            runCatching {
+                restClient.commitUpdateDocument(COLLECTION_ACTIVATIONS, docId, updates)
             }
         } catch (_: Exception) {
             runCatching {
@@ -899,7 +906,7 @@ class ActivationRepository(
         organizationName: String,
         note: String,
         requestedRole: AccessRole
-    ): Result<Unit> {
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         val uid = user.uid
         val docRef = activationsCollection.document(uid)
         val sanitizedRole = if (requestedRole in AccessRole.requestableRoles) {
@@ -917,7 +924,7 @@ class ActivationRepository(
 
         val deviceInfo = currentDeviceSignatureInfo()
 
-        return try {
+        return@withContext try {
             val existing = getActivationByDocIdServer(uid)
             if (existing == null) {
                 val payload = UserActivationDto.createTrialMap(
@@ -933,6 +940,9 @@ class ActivationRepository(
                 )
                 try {
                     withTimeout(SDK_TIMEOUT_MS) { docRef.set(payload).await() }
+                } catch (ce: CancellationException) {
+                    if (ce !is TimeoutCancellationException) throw ce
+                    restClient.commitSetDocument(COLLECTION_ACTIVATIONS, uid, payload, requireNotExists = true)
                 } catch (e: Exception) {
                     if (shouldFallbackToRest(e)) {
                         restClient.commitSetDocument(COLLECTION_ACTIVATIONS, uid, payload, requireNotExists = true)
@@ -958,6 +968,9 @@ class ActivationRepository(
                     )
                     try {
                         withTimeout(SDK_TIMEOUT_MS) { docRef.update(updatePayload).await() }
+                    } catch (ce: CancellationException) {
+                        if (ce !is TimeoutCancellationException) throw ce
+                        restClient.commitUpdateDocument(COLLECTION_ACTIVATIONS, uid, updatePayload)
                     } catch (e: Exception) {
                         if (shouldFallbackToRest(e)) {
                             restClient.commitUpdateDocument(COLLECTION_ACTIVATIONS, uid, updatePayload)
@@ -968,7 +981,7 @@ class ActivationRepository(
             }
         } catch (ce: CancellationException) {
             if (ce is TimeoutCancellationException) {
-                return Result.failure(ce)
+                return@withContext Result.failure(ce)
             }
             throw ce
         } catch (e: Exception) {
@@ -1355,6 +1368,9 @@ class ActivationRepository(
             )
             try {
                 withTimeout(SDK_TIMEOUT_MS) { adminDoc.set(payload).await() }
+            } catch (ce: CancellationException) {
+                if (ce !is TimeoutCancellationException) throw ce
+                restClient.commitSetDocument(COLLECTION_ADMINS, targetUid, payload, requireNotExists = false)
             } catch (_: Exception) {
                 restClient.commitSetDocument(COLLECTION_ADMINS, targetUid, payload, requireNotExists = false)
             }
@@ -1366,6 +1382,9 @@ class ActivationRepository(
             )
             try {
                 withTimeout(SDK_TIMEOUT_MS) { adminDoc.update(payload).await() }
+            } catch (ce: CancellationException) {
+                if (ce !is TimeoutCancellationException) throw ce
+                restClient.commitUpdateDocument(COLLECTION_ADMINS, targetUid, payload)
             } catch (_: Exception) {
                 restClient.commitUpdateDocument(COLLECTION_ADMINS, targetUid, payload)
             }

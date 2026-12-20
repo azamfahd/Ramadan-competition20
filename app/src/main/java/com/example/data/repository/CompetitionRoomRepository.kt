@@ -269,16 +269,18 @@ class CompetitionRoomRepository(
         val safeName = displayName.trim().take(80)
         if (safeName.isBlank()) return Result.failure(IllegalArgumentException("اسم عضو اللجنة مطلوب"))
         val cleanPin = rawPin.trim()
-        if (existingMember == null && !cleanPin.matches(Regex("^\\d{4,6}$"))) {
-            return Result.failure(IllegalArgumentException("رمز PIN يجب أن يكون من 4 إلى 6 أرقام"))
+        if (existingMember == null) {
+            RoomSecurityCrypto.validateStrongSixDigitPin(cleanPin)?.let { msg ->
+                return Result.failure(IllegalArgumentException(msg))
+            }
         }
         val memberId = existingMember?.memberId ?: RoomSecurityCrypto.deriveMemberId(roomId, safeName)
         val normName = RoomSecurityCrypto.normalizeMemberName(safeName)
         val salt: String
         val hash: String
         if (cleanPin.isNotBlank()) {
-            if (!cleanPin.matches(Regex("^\\d{4,6}$"))) {
-                return Result.failure(IllegalArgumentException("رمز PIN يجب أن يكون من 4 إلى 6 أرقام"))
+            RoomSecurityCrypto.validateStrongSixDigitPin(cleanPin)?.let { msg ->
+                return Result.failure(IllegalArgumentException(msg))
             }
             salt = RoomSecurityCrypto.generateSalt()
             hash = RoomSecurityCrypto.hashPin(salt, cleanPin)

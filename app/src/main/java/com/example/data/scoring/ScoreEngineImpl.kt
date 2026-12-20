@@ -13,6 +13,7 @@ import com.example.domain.model.ScoreEvent
 import com.example.domain.model.ScoreResult
 import com.example.domain.scoring.ScoreEngine
 import com.example.domain.scoring.ScoringRules
+import kotlinx.coroutines.CancellationException
 
 class ScoreEngineImpl(
     private val db: AppDatabase,
@@ -57,6 +58,8 @@ class ScoreEngineImpl(
 
                 ScoreResult.Success(inserted.map { mapper.toDomain(it) })
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             ScoreResult.Failure(
                 message = e.message ?: "فشل تسجيل النقاط",
@@ -96,6 +99,8 @@ class ScoreEngineImpl(
                     listOf(mapper.toDomain(inverseEntity.copy(id = inverseId)))
                 )
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             ScoreResult.Failure(
                 message = e.message ?: "فشل التراجع",

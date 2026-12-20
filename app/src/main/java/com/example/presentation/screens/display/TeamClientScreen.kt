@@ -20,16 +20,21 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +43,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -50,6 +56,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -58,6 +65,7 @@ import com.example.data.network.LanSessionManager
 import com.example.presentation.common.components.AppTopBar
 import com.example.presentation.common.components.ScreenGuideCard
 import com.example.presentation.theme.ErrorCrimson
+import com.example.presentation.theme.GoldBurnished
 import com.example.presentation.theme.SuccessGreen
 import kotlinx.coroutines.launch
 
@@ -209,6 +217,11 @@ fun TeamClientScreen(
                                 }
                             }
 
+                            LanProtocolSelector(
+                                useHttps = status.useHttps,
+                                onSelectHttps = { enabled -> sessionManager.setProtocolHttps(enabled) }
+                            )
+
                             Button(
                                 onClick = {
                                     if (status.isRunning) {
@@ -255,16 +268,46 @@ fun TeamClientScreen(
                     )
                 }
 
-                // Optional Browser PIN & Team URL Card
+                // Optional Browser PIN & Team URL Card (PIN stays hidden until joining is enabled)
                 item {
                     Card(
                         shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (status.allowTeamJoin) SuccessGreen.copy(alpha = 0.45f)
+                            else MaterialTheme.colorScheme.outlineVariant
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            Surface(
+                                color = GoldBurnished.copy(alpha = 0.09f),
+                                border = BorderStroke(1.dp, GoldBurnished.copy(alpha = 0.4f)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Security,
+                                        contentDescription = null,
+                                        tint = GoldBurnished,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "شغّل المسابقة على شبكة Wi-Fi خاصة بالمكان أو نقطة اتصال موثوقة وتجنّب الشبكات العامة المفتوحة، ولا تُظهر رمز الجلسة (PIN) قبل تفعيل السماح بالانضمام.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -272,26 +315,101 @@ fun TeamClientScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "رمز الجلسة (PIN) لدخول الفرق عبر المتصفح",
+                                        text = "السماح بانضمام الفرق بالرمز الآن",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (status.allowTeamJoin) {
+                                            "الانضمام مفتوح — أغلقه بعد دخول الفرق لإخفاء الرمز"
+                                        } else {
+                                            "الانضمام مغلق حالياً والرمز مخفي لحماية الجلسة"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = status.allowTeamJoin,
+                                    onCheckedChange = { allowed ->
+                                        sessionManager.setAllowTeamJoin(allowed)
+                                    },
+                                    modifier = Modifier.testTag("lan_allow_team_join_switch")
+                                )
+                            }
+
+                            HorizontalDivider()
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "رمز الجلسة (6 أرقام غير مكررة)",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    Text(
-                                        text = status.pinCode,
-                                        style = MaterialTheme.typography.headlineMedium,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (!status.allowTeamJoin || !status.isPinRevealed) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Lock,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = if (status.allowTeamJoin && status.isPinRevealed) status.pinCode else "• • • • • •",
+                                            style = MaterialTheme.typography.headlineMedium,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (status.allowTeamJoin && status.isPinRevealed) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    }
                                 }
-                                OutlinedButton(
-                                    onClick = { sessionManager.regeneratePin() },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("lan_regenerate_pin_button")
-                                ) {
-                                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("تجديد الرمز")
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = {
+                                            if (!status.allowTeamJoin) {
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("فعّل (السماح بانضمام الفرق) أولاً لإظهار رمز الجلسة.")
+                                                }
+                                            } else {
+                                                sessionManager.setPinRevealed(!status.isPinRevealed)
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("lan_toggle_pin_visibility_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (status.allowTeamJoin && status.isPinRevealed) {
+                                                Icons.Filled.VisibilityOff
+                                            } else {
+                                                Icons.Filled.Visibility
+                                            },
+                                            contentDescription = if (status.isPinRevealed) "إخفاء الرمز" else "إظهار الرمز"
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = { sessionManager.regeneratePin() },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("lan_regenerate_pin_button")
+                                    ) {
+                                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("تجديد")
+                                    }
                                 }
                             }
 
@@ -307,11 +425,18 @@ fun TeamClientScreen(
                                 }
                                 OutlinedButton(
                                     onClick = {
+                                        if (!status.allowTeamJoin) {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("فعّل (السماح بانضمام الفرق) أولاً قبل مشاركة رمز الجلسة.")
+                                            }
+                                            return@OutlinedButton
+                                        }
                                         val text = buildString {
                                             appendLine("🏆 دخول رؤساء الفرق — المسابقة الرمضانية")
                                             status.localBroadcastCode?.let { appendLine("رمز البث المحلي للتطبيق: $it") }
                                             status.teamUrl?.let { appendLine("رابط متصفح رؤساء الفرق: $it") }
-                                            appendLine("رمز الجلسة (PIN): ${status.pinCode}")
+                                            appendLine("رمز الجلسة (6 أرقام): ${status.pinCode}")
+                                            appendLine("⚠️ تنبيه: هذا الرابط والرمز خاصان بالقاعة فقط — لا تشاركهما علناً.")
                                         }
                                         val intent = Intent(Intent.ACTION_SEND).apply {
                                             type = "text/plain"

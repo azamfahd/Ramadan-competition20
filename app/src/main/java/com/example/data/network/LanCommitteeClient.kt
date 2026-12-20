@@ -16,11 +16,17 @@ import java.net.URL
 
 class LanCommitteeClient {
 
-    suspend fun fetchLanLiveState(baseUrl: String): Result<LiveBroadcastState> = withContext(Dispatchers.IO) {
+    suspend fun fetchLanLiveState(
+        baseUrl: String,
+        tlsFingerprint: String? = null
+    ): Result<LiveBroadcastState> = withContext(Dispatchers.IO) {
         var conn: HttpURLConnection? = null
         try {
             val cleanBase = normalizeHttpBaseUrl(baseUrl)
-            conn = (URL("$cleanBase/api/state").openConnection() as HttpURLConnection).apply {
+            val effectiveFp = tlsFingerprint ?: LocalTlsTrustRegistry.extractFpQueryParam(baseUrl)
+            val targetUrl = "$cleanBase/api/state"
+            conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+                LocalTlsTrustRegistry.configureConnectionIfHttps(this, targetUrl, effectiveFp)
                 requestMethod = "GET"
                 connectTimeout = 3500
                 readTimeout = 3500
@@ -96,18 +102,25 @@ class LanCommitteeClient {
         baseUrl: String,
         roomId: String,
         displayName: String,
-        pin: String
+        pin: String,
+        tlsFingerprint: String? = null
     ): CommitteeJoinResult = withContext(Dispatchers.IO) {
         var conn: HttpURLConnection? = null
         try {
             val cleanBase = normalizeHttpBaseUrl(baseUrl)
+            val effectiveFp = tlsFingerprint ?: LocalTlsTrustRegistry.extractFpQueryParam(baseUrl)
+            if (!effectiveFp.isNullOrBlank()) {
+                LocalTlsTrustRegistry.rememberFromRawLink(cleanBase, effectiveFp)
+            }
             val reqBody = JSONObject()
                 .put("roomId", roomId.trim().uppercase())
                 .put("displayName", displayName.trim())
                 .put("pin", pin.trim())
                 .toString()
 
-            conn = (URL("$cleanBase/api/committee/join").openConnection() as HttpURLConnection).apply {
+            val targetUrl = "$cleanBase/api/committee/join"
+            conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+                LocalTlsTrustRegistry.configureConnectionIfHttps(this, targetUrl, effectiveFp)
                 requestMethod = "POST"
                 doOutput = true
                 connectTimeout = 4500
@@ -143,7 +156,8 @@ class LanCommitteeClient {
                     isLanMode = true,
                     lanBaseUrl = cleanBase,
                     competitionName = obj.optString("competitionName"),
-                    permissions = perms
+                    permissions = perms,
+                    tlsFingerprint = effectiveFp
                 )
             )
         } catch (e: CancellationException) {
@@ -174,7 +188,9 @@ class LanCommitteeClient {
                 .put("note", note)
                 .toString()
 
-            conn = (URL("$cleanBase/api/committee/action").openConnection() as HttpURLConnection).apply {
+            val targetUrl = "$cleanBase/api/committee/action"
+            conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+                LocalTlsTrustRegistry.configureConnectionIfHttps(this, targetUrl, session.tlsFingerprint)
                 requestMethod = "POST"
                 doOutput = true
                 connectTimeout = 4500
@@ -201,12 +217,12 @@ class LanCommitteeClient {
     }
 
     private fun normalizeHttpBaseUrl(raw: String): String {
-        val trimmed = raw.trim().trimEnd('/')
-        require(trimmed.isNotBlank()) { "رابط الشبكة المحلية فارغ." }
-        val withScheme = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
-            trimmed
+        val cleanRaw = raw.trim().substringBefore('?').substringBefore('#').trimEnd('/')
+        require(cleanRaw.isNotBlank()) { "رابط الشبكة المحلية فارغ." }
+        val withScheme = if (cleanRaw.startsWith("http://", true) || cleanRaw.startsWith("https://", true)) {
+            cleanRaw
         } else {
-            "http://$trimmed"
+            "http://$cleanRaw"
         }
         val parsed = URL(withScheme)
         val protocol = parsed.protocol.lowercase()

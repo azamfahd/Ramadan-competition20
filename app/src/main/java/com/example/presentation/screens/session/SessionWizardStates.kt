@@ -12,6 +12,23 @@ enum class S2Step { PICK_CONTESTANT, PICK_QUESTION, DONE }
 enum class S3Step { ANSWER_TEAM_A, ANSWER_TEAM_B, DONE }
 enum class S5Team { TEAM_A, TEAM_B, DONE }
 
+data class S1ContestantPair(
+    val pairIndex: Int,
+    val firstContestant: Contestant?,
+    val secondContestant: Contestant?,
+    val firstTeam: Team?,
+    val secondTeam: Team?,
+    val firstQuestion: Question?,
+    val secondQuestion: Question?,
+    val pickedChoiceIndex: Int? = null, // null = بانتظار الاختيار، 0 = رقم 1، 1 = رقم 2
+    val firstAnswered: Boolean = false,
+    val secondAnswered: Boolean = false
+) {
+    val isComplete: Boolean
+        get() = (firstContestant == null || firstAnswered) &&
+            (secondContestant == null || secondAnswered)
+}
+
 data class Section1State(
     val sectionConfig: Section? = null,
     val axes: List<Axis> = emptyList(),
@@ -20,6 +37,15 @@ data class Section1State(
     val teamAQuestion: Question? = null,
     val teamBQuestion: Question? = null,
     val selectedChoiceIndex: Int = 0, // 0 = سؤال #1 ، 1 = سؤال #2
+    val hasStartedSelection: Boolean = false, // true بعد أن يختار الفريق/المتسابق الرقم 1 أو 2
+    val startingTeamIsB: Boolean = false,
+    val activeStarterIsB: Boolean = false, // يبدل تلقائياً بين المحاور
+    val isSecondTurnInAxis: Boolean = false,
+    val activeFirstTeam: Team? = null,
+    val activeSecondTeam: Team? = null,
+    val activePairIndex: Int = 0,
+    val pairs: List<S1ContestantPair> = emptyList(),
+    val activePair: S1ContestantPair? = null,
     val teamA: Team? = null,
     val teamB: Team? = null,
     val teamAContestants: List<Contestant> = emptyList(),
@@ -31,7 +57,29 @@ data class Section1State(
     val isIndividualMode: Boolean = false,
     val step: S1Step = S1Step.PICK_AXIS,
     val error: String? = null
-)
+) {
+    val currentContestant: Contestant?
+        get() = activePair?.let { pair ->
+            if (!isSecondTurnInAxis) pair.firstContestant else pair.secondContestant
+        }
+
+    val currentActiveTeam: Team?
+        get() = if (isIndividualMode && activePair != null) {
+            if (!isSecondTurnInAxis) activePair.firstTeam else activePair.secondTeam
+        } else {
+            if (!isSecondTurnInAxis) activeFirstTeam else activeSecondTeam
+        }
+
+    val currentActiveQuestion: Question?
+        get() = if (isIndividualMode && activePair != null) {
+            if (!isSecondTurnInAxis) activePair.firstQuestion else activePair.secondQuestion
+        } else {
+            if (step == S1Step.ANSWER_TEAM_B) teamBQuestion else teamAQuestion
+        }
+
+    val allPairsComplete: Boolean
+        get() = pairs.isNotEmpty() && pairs.all { it.isComplete }
+}
 
 data class Section2State(
     val sectionConfig: Section? = null,
@@ -67,12 +115,16 @@ data class Section3State(
 data class Section4State(
     val sectionConfig: Section? = null,
     val questions: List<Question> = emptyList(),
+    val pairQuestions: List<Question> = emptyList(),
     val selectedTopic: String = "الكل",
     val selectedQuestion: Question? = null,
+    val selectedPairIndex: Int? = null, // 0 = بطاقة 1، 1 = بطاقة 2
     val selectedTeam: Team? = null,
     val teams: List<Team> = emptyList(),
     val roundsCount: Int = 0,
     val lastTurnMessage: String? = null,
+    val isQuestionTransferred: Boolean = false,
+    val transferAttempts: Int = 0,
     val isSubmitted: Boolean = false
 )
 

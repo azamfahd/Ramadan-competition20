@@ -64,26 +64,54 @@ object DeviceSignatureHelper {
     }
 
     @Suppress("DEPRECATION")
-    private fun readAppSigningSha256(context: Context): String {
+    fun readAppSigningSha256(context: Context): String {
         return runCatching {
             val pm = context.packageManager
             val pkgName = context.packageName
-            val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val pkgInfo = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNING_CERTIFICATES)
-                val signingInfo = pkgInfo.signingInfo
-                if (signingInfo == null) {
-                    emptyArray()
-                } else if (signingInfo.hasMultipleSigners()) {
-                    signingInfo.apkContentsSigners
-                } else {
-                    signingInfo.signingCertificateHistory
-                }
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
             } else {
-                pm.getPackageInfo(pkgName, PackageManager.GET_SIGNATURES).signatures ?: emptyArray()
+                PackageManager.GET_SIGNATURES
             }
-            val firstCert = signatures.firstOrNull()?.toByteArray() ?: return@runCatching ""
-            sha256Hex(firstCert).uppercase()
+            val pkgInfo = pm.getPackageInfo(pkgName, flags)
+            extractPackageSigningSha256(pkgInfo)
         }.getOrDefault("")
+    }
+
+    @Suppress("DEPRECATION")
+    fun readApkArchiveSigningSha256(context: Context, apkPath: String): String {
+        return runCatching {
+            val pm = context.packageManager
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                PackageManager.GET_SIGNATURES
+            }
+            val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(apkPath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                pm.getPackageArchiveInfo(apkPath, flags)
+            } ?: return@runCatching ""
+            extractPackageSigningSha256(pkgInfo)
+        }.getOrDefault("")
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractPackageSigningSha256(pkgInfo: android.content.pm.PackageInfo): String {
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = pkgInfo.signingInfo
+            if (signingInfo == null) {
+                emptyArray()
+            } else if (signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo.signingCertificateHistory
+            }
+        } else {
+            pkgInfo.signatures ?: emptyArray()
+        }
+        val firstCert = signatures.firstOrNull()?.toByteArray() ?: return ""
+        return sha256Hex(firstCert).uppercase()
     }
 
     private fun sha256Hex(bytes: ByteArray): String {

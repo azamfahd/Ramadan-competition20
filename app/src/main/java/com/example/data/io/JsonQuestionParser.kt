@@ -103,6 +103,63 @@ class JsonQuestionParser : QuestionParser {
         return ParseResult(valid, errors)
     }
 
+    fun parseForReview(
+        content: String,
+        smartClassify: Boolean = true
+    ): List<com.example.domain.model.QuestionReviewItem> {
+        val trimmed = content.removePrefix("\uFEFF").trim()
+        val array = when {
+            trimmed.startsWith("[") -> JSONArray(trimmed)
+            trimmed.startsWith("{") -> JSONArray().put(JSONObject(trimmed))
+            else -> throw IllegalArgumentException("بنية ملف JSON غير صالحة")
+        }
+        val items = mutableListOf<com.example.domain.model.QuestionReviewItem>()
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val explicitSec = getIntFlexible(obj, "sectionId", "section_id", "section")?.takeIf { it in 1..9 }
+            val text = getStringFlexible(obj, "text", "question", "السؤال").orEmpty()
+            val options = extractOptions(obj)
+            val correctOptionIdx = getIntFlexible(
+                obj, "correctOptionIndex", "correct_option_index", "correctOption", "correct_option"
+            )?.takeIf { it in options.indices }
+            val answer = getStringFlexible(obj, "correctAnswer", "correct_answer", "answer", "الإجابة")
+                ?: correctOptionIdx?.let { options[it] }
+                .orEmpty()
+            val explicitPoints = getIntFlexible(obj, "points")
+            val base = QuestionImport(
+                sectionId = explicitSec ?: 0,
+                axisName = if (explicitSec == 1) getStringFlexible(obj, "axis", "axisName", "المحور") else null,
+                text = text,
+                correctAnswer = answer,
+                difficulty = (getIntFlexible(obj, "difficulty") ?: 1).coerceIn(1, 3),
+                points = (explicitPoints ?: defaultPointsFor(explicitSec ?: 0)).coerceAtLeast(1),
+                questionType = SmartQuestionClassifier.parseQuestionType(
+                    getStringFlexible(obj, "questionType", "question_type", "type", "النوع")
+                ) ?: QuestionType.DIRECT,
+                category = getStringFlexible(obj, "category", "التصنيف") ?: QuestionCategories.defaults.first(),
+                options = options,
+                correctOptionIndex = correctOptionIdx,
+                requiredLetter = getStringFlexible(obj, "requiredLetter", "required_letter", "letter", "الحرف"),
+                surahName = getStringFlexible(obj, "surahName", "surah_name", "surah", "السورة"),
+                ayahNumber = getStringFlexible(obj, "ayahNumber", "ayah_number", "ayah", "الآية"),
+                explanation = getStringFlexible(obj, "explanation", "الشرح"),
+                sourceReference = getStringFlexible(obj, "sourceReference", "source_reference", "reference", "المصدر"),
+                targetDayId = getIntFlexible(obj, "dayId", "day_id", "day", "اليوم")?.takeIf { it in 1..30 }
+            )
+            val enriched = SmartQuestionClassifier.enrich(
+                raw = base,
+                allowInferSection = (explicitSec == null),
+                smartClassify = smartClassify
+            ).let { q -> if (explicitPoints == null) q.copy(points = defaultPointsFor(q.sectionId)) else q }
+            items += QuestionQualityAndDedupEngine.evaluateItem(
+                raw = enriched,
+                sourceLabel = "عنصر JSON ${i + 1}",
+                sectionUncertainFlag = (explicitSec == null && enriched.questionType == QuestionType.DIRECT)
+            )
+        }
+        return items
+    }
+
     private fun extractOptions(obj: JSONObject): List<String> {
         val arrKey = obj.keys().asSequence().firstOrNull { it.equals("options", ignoreCase = true) }
         if (arrKey != null) {

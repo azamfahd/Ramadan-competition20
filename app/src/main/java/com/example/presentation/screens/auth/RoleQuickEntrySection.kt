@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Visibility
@@ -58,7 +59,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.network.DiscoveredLanRoom
+import com.example.data.network.LocalTlsTrustRegistry
 import com.example.domain.model.BroadcastLinkParser
 import com.example.domain.model.LocalBroadcastCodeCodec
 import com.example.domain.model.ParsedBroadcastLink
@@ -217,6 +221,9 @@ private fun EntryModePill(
 @Composable
 fun TeamLeaderEntryCard(
     initialHostOrCode: String = "",
+    discoveredRooms: List<DiscoveredLanRoom> = emptyList(),
+    isDiscoveringRooms: Boolean = false,
+    onRefreshDiscovery: () -> Unit = {},
     isLoading: Boolean,
     errorMessage: String?,
     onJoinTeamLeader: (hostOrCode: String, leaderName: String, password: String) -> Unit,
@@ -271,6 +278,21 @@ fun TeamLeaderEntryCard(
                     )
                 }
             }
+
+            DiscoveredLanRoomsPanel(
+                rooms = discoveredRooms,
+                isDiscovering = isDiscoveringRooms,
+                roleTag = "team_leader",
+                selectedTarget = hostOrCode,
+                onRefresh = onRefreshDiscovery,
+                onSelectRoom = { room ->
+                    if (room.useHttps && !room.tlsFingerprint.isNullOrBlank()) {
+                        LocalTlsTrustRegistry.rememberHostFingerprint(room.hostIp, room.port, room.tlsFingerprint)
+                    }
+                    hostOrCode = room.localBroadcastCode ?: room.connectTargetUrl
+                    localError = null
+                }
+            )
 
             OutlinedTextField(
                 value = hostOrCode,
@@ -416,6 +438,9 @@ fun TeamLeaderEntryCard(
 @Composable
 fun ViewerEntryCard(
     initialUrl: String = "",
+    discoveredRooms: List<DiscoveredLanRoom> = emptyList(),
+    isDiscoveringRooms: Boolean = false,
+    onRefreshDiscovery: () -> Unit = {},
     onOpenBroadcast: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -448,12 +473,27 @@ fun ViewerEntryCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "أدخل رابط البث السحابي أو رمز/رابط البث المحلي (Wi-Fi)",
+                        text = "اختر مسابقة مكتشفة على Wi-Fi أو أدخل الرابط/الرمز",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
+
+            DiscoveredLanRoomsPanel(
+                rooms = discoveredRooms,
+                isDiscovering = isDiscoveringRooms,
+                roleTag = "viewer",
+                selectedTarget = broadcastUrl,
+                onRefresh = onRefreshDiscovery,
+                onSelectRoom = { room ->
+                    if (room.useHttps && !room.tlsFingerprint.isNullOrBlank()) {
+                        LocalTlsTrustRegistry.rememberHostFingerprint(room.hostIp, room.port, room.tlsFingerprint)
+                    }
+                    broadcastUrl = room.localBroadcastCode ?: room.connectTargetUrl
+                    localError = null
+                }
+            )
 
             OutlinedTextField(
                 value = broadcastUrl,
@@ -532,6 +572,9 @@ fun ViewerEntryCard(
 
 @Composable
 fun CommitteeEntryCard(
+    discoveredRooms: List<DiscoveredLanRoom> = emptyList(),
+    isDiscoveringRooms: Boolean = false,
+    onRefreshDiscovery: () -> Unit = {},
     isLoading: Boolean,
     errorMessage: String?,
     onJoinCommittee: (roomId: String, broadcastUrl: String, memberName: String, pin: String) -> Unit,
@@ -568,12 +611,26 @@ fun CommitteeEntryCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "الصق رابط البث السحابي أو رابط/رمز البث المحلي (LB-...) للاتصال تلقائياً",
+                        text = "اختر المسابقة المكتشفة على Wi-Fi أو الصق الرابط/الرمز (LB-...)",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
+
+            DiscoveredLanRoomsPanel(
+                rooms = discoveredRooms,
+                isDiscovering = isDiscoveringRooms,
+                roleTag = "committee",
+                selectedTarget = broadcastUrl,
+                onRefresh = onRefreshDiscovery,
+                onSelectRoom = { room ->
+                    if (room.useHttps && !room.tlsFingerprint.isNullOrBlank()) {
+                        LocalTlsTrustRegistry.rememberHostFingerprint(room.hostIp, room.port, room.tlsFingerprint)
+                    }
+                    broadcastUrl = room.localBroadcastCode ?: room.connectTargetUrl
+                }
+            )
 
             OutlinedTextField(
                 value = broadcastUrl,
@@ -612,24 +669,24 @@ fun CommitteeEntryCard(
 
             AnimatedVisibility(visible = isLocalMode) {
                 DetectedLocalBadge(
-                    text = "اتصال محلي مباشر (Wi-Fi) — معرف قاعدة البيانات اختياري هنا"
+                    text = "اتصال محلي مباشر (Wi-Fi) — لا حاجة لإدخال معرف قاعدة البيانات"
                 )
             }
 
-            OutlinedTextField(
-                value = roomId,
-                onValueChange = { roomId = it.uppercase() },
-                label = {
-                    Text(if (isLocalMode) "معرف قاعدة البيانات (اختياري محلياً)" else "معرف قاعدة البيانات")
-                },
-                placeholder = { Text("RQ-7K4M-9X2P") },
-                leadingIcon = { Icon(Icons.Filled.Storage, contentDescription = null) },
-                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("committee_room_id_input")
-            )
+            AnimatedVisibility(visible = !isLocalMode) {
+                OutlinedTextField(
+                    value = roomId,
+                    onValueChange = { roomId = it.uppercase() },
+                    label = { Text("معرف قاعدة البيانات") },
+                    placeholder = { Text("RQ-7K4M-9X2P") },
+                    leadingIcon = { Icon(Icons.Filled.Storage, contentDescription = null) },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("committee_room_id_input")
+                )
+            }
 
             OutlinedTextField(
                 value = memberName,
@@ -651,7 +708,7 @@ fun CommitteeEntryCard(
                     }
                 },
                 label = { Text("رمز التحقق الشخصي (PIN)") },
-                placeholder = { Text("4 إلى 6 أرقام") },
+                placeholder = { Text("6 أرقام غير مكررة") },
                 leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -677,7 +734,10 @@ fun CommitteeEntryCard(
             }
 
             Button(
-                onClick = { onJoinCommittee(roomId.trim(), broadcastUrl.trim(), memberName.trim(), pin.trim()) },
+                onClick = {
+                    val effectiveRoomId = if (isLocalMode) "" else roomId.trim()
+                    onJoinCommittee(effectiveRoomId, broadcastUrl.trim(), memberName.trim(), pin.trim())
+                },
                 enabled = !isLoading,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -699,6 +759,145 @@ fun CommitteeEntryCard(
                         text = if (isLocalMode) "دخول محلي إلى لجنة التحكيم" else "دخول إلى لوحة لجنة التحكيم",
                         fontWeight = FontWeight.Bold
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoveredLanRoomsPanel(
+    rooms: List<DiscoveredLanRoom>,
+    isDiscovering: Boolean,
+    roleTag: String,
+    selectedTarget: String,
+    onRefresh: () -> Unit,
+    onSelectRoom: (DiscoveredLanRoom) -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Wifi,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "الاكتشاف التلقائي على Wi-Fi",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (isDiscovering) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("${roleTag}_nsd_refresh_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = "تحديث البحث التلقائي على Wi-Fi",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            if (rooms.isEmpty()) {
+                Text(
+                    text = "يبحث تلقائياً عن المسابقات النشطة في نفس شبكة Wi-Fi للانضمام بنقرة واحدة، أو أدخل الرمز (LB-...) يدوياً أدناه.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                rooms.forEachIndexed { index, room ->
+                    val roomCode = room.localBroadcastCode
+                    val isSelected = selectedTarget.isNotBlank() && (
+                        selectedTarget.equals(roomCode, ignoreCase = true) ||
+                            selectedTarget.startsWith(room.baseUrl, ignoreCase = true)
+                        )
+                    Surface(
+                        onClick = { onSelectRoom(room) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) {
+                            SuccessGreen.copy(alpha = 0.14f)
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        border = BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) SuccessGreen else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("${roleTag}_nsd_room_$index")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = room.competitionName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${room.hostIp}:${room.port}" +
+                                        if (roomCode != null) " • $roomCode" else "",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (room.useHttps) {
+                                    SuccessGreen.copy(alpha = 0.16f)
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                }
+                            ) {
+                                Text(
+                                    text = if (room.useHttps) "HTTPS+WSS" else "HTTP سريع",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (room.useHttps) SuccessGreen else MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

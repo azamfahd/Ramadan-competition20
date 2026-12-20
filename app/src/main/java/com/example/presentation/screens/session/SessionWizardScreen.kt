@@ -145,7 +145,9 @@ fun SessionWizardScreen(
     }
 
     val activeQuestionForSync: Question? = when (state.currentSection) {
-        1 -> if (state.section1.step == S1Step.ANSWER_TEAM_B) state.section1.teamBQuestion else state.section1.teamAQuestion
+        1 -> if (state.section1.step != S1Step.PICK_AXIS && state.section1.hasStartedSelection) {
+            state.section1.currentActiveQuestion
+        } else null
         2 -> state.section2.selectedQuestion
         3 -> if (state.section3.step == S3Step.ANSWER_TEAM_B) state.section3.teamBQuestion else state.section3.teamAQuestion
         4 -> state.section4.selectedQuestion
@@ -166,11 +168,27 @@ fun SessionWizardScreen(
         val currentSec = state.currentSectionObj
         val activeQuestion = activeQuestionForSync
         val activeTeamName: String? = when (state.currentSection) {
-            1 -> if (state.section1.step == S1Step.ANSWER_TEAM_B) state.section1.teamB?.name else state.section1.teamA?.name
+            1 -> {
+                val s1 = state.section1
+                val c = s1.currentContestant
+                val t = s1.currentActiveTeam
+                if (s1.isIndividualMode && c != null) {
+                    "${c.name}${t?.let { " (${it.name})" }.orEmpty()}"
+                } else {
+                    t?.name
+                }
+            }
             2 -> state.section2.currentContestant?.name
             3 -> if (state.section3.step == S3Step.ANSWER_TEAM_B) state.section3.teamB?.name else state.section3.teamA?.name
             4 -> state.section4.selectedTeam?.name
             5 -> if (state.section5.currentTeam == S5Team.TEAM_B) state.section5.teamB?.name else state.section5.teamA?.name
+            else -> null
+        }
+        val awaitingCardPickPrompt = when {
+            state.currentSection == 1 && state.section1.step != S1Step.PICK_AXIS && !state.section1.hasStartedSelection ->
+                "بانتظار اختيار البطاقة رقم 1 أو رقم 2..."
+            state.currentSection == 4 && state.section4.selectedQuestion == null && state.section4.pairQuestions.isNotEmpty() ->
+                "بانتظار اختيار البطاقة رقم 1 أو رقم 2..."
             else -> null
         }
         val surahHint = activeQuestion?.surahName?.takeIf { it.isNotBlank() }?.let { surah ->
@@ -183,13 +201,13 @@ fun SessionWizardScreen(
                 dayId = state.dayId,
                 sectionNumber = state.currentPositionIndex + 1,
                 sectionName = currentSec?.name ?: "الفقرة ${state.currentSection}",
-                questionText = activeQuestion?.text,
+                questionText = activeQuestion?.text ?: awaitingCardPickPrompt,
                 questionType = activeQuestion?.questionType?.name ?: "DIRECT",
                 options = activeQuestion?.options.orEmpty(),
                 requiredLetter = activeQuestion?.requiredLetter,
                 surahHint = surahHint,
                 revealedAnswer = activeQuestion?.answer,
-                showAnswer = showAudienceAnswer,
+                showAnswer = showAudienceAnswer && activeQuestion != null,
                 timerSecondsLeft = timerSecondsLeft,
                 timerRunning = timerRunning,
                 activeTeamName = activeTeamName,
@@ -544,8 +562,12 @@ fun SessionWizardScreen(
                                 state = state.section1,
                                 isBusy = state.isBusy,
                                 nextSectionLabel = nextLabel,
+                                onSetStartingTeam = viewModel::setStartingTeam,
+                                onFlipStartingTeam = viewModel::flipStartingTeamCoin,
                                 onSelectAxis = viewModel::selectAxis,
                                 onSelectQuestionChoice = viewModel::selectSection1QuestionChoice,
+                                onClearQuestionChoice = viewModel::clearSection1Choice,
+                                onSelectPair = viewModel::selectSection1Pair,
                                 onResetAxis = viewModel::resetAxisSelection,
                                 onSubmitTeamDecision = viewModel::submitSection1TeamDecision,
                                 onSubmitAnswer = viewModel::submitSection1Answer,
@@ -582,8 +604,10 @@ fun SessionWizardScreen(
                             isBusy = state.isBusy,
                             nextSectionLabel = nextLabel,
                             onSelectTopic = viewModel::selectSection4Topic,
+                            onSelectPairCard = viewModel::selectSection4PairCard,
                             onSelectQuestion = viewModel::selectSection4Question,
                             onSelectTeam = viewModel::selectSection4Team,
+                            onSkipQuestion = viewModel::skipSection4Question,
                             onSubmit = viewModel::submitSection4,
                             onNext = nextAction
                         )

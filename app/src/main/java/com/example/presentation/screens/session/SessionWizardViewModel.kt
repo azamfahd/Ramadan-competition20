@@ -87,8 +87,12 @@ class SessionWizardViewModel(
 ) : ViewModel() {
 
     private data class LocalControls(
-        val s1ViewingTeamB: Boolean = false,
+        val startingTeamIsB: Boolean = false,
+        val s1ViewingSecondTurn: Boolean = false,
         val s1ChoiceIndex: Int = 0, // 0 = السؤال #1 ، 1 = السؤال #2
+        val s1ChoiceMade: Boolean = false,
+        val s1ActivePairIndex: Int = 0,
+        val s1PairChoices: Map<Int, Int> = emptyMap(),
         val s1Error: String? = null,
         val s2ContestantId: Int? = null,
         val s2SlotIndex: Int? = null,
@@ -96,7 +100,9 @@ class SessionWizardViewModel(
         val s3ForceCollective: Boolean? = null,
         val s4Topic: String = "الكل",
         val s4QuestionId: Int? = null,
+        val s4SelectedPairIndex: Int? = null,
         val s4TeamId: Int? = null,
+        val s4TransferAttempts: Int = 0,
         val s4TurnMessage: String? = null,
         val s5TeamAContestantId: Int? = null,
         val s5TeamBContestantId: Int? = null,
@@ -215,10 +221,17 @@ class SessionWizardViewModel(
         } else {
             emptyList()
         }
+        val axisIndex = selectedAxisId?.let { id -> core.axes.indexOfFirst { it.id == id }.takeIf { it >= 0 } } ?: 0
+        val activeStarterIsB = if (axisIndex % 2 == 0) controls.startingTeamIsB else !controls.startingTeamIsB
+        val activeFirstTeam = if (activeStarterIsB) teamB else teamA
+        val activeSecondTeam = if (activeStarterIsB) teamA else teamB
+
         val firstQ = axisQuestions.getOrNull(0)
         val secondQ = axisQuestions.getOrNull(1) ?: firstQ
-        val teamAQ = if (controls.s1ChoiceIndex == 1) secondQ else firstQ
-        val teamBQ = if (controls.s1ChoiceIndex == 1) firstQ else secondQ
+        val firstTeamQ = if (controls.s1ChoiceIndex == 1) secondQ else firstQ
+        val secondTeamQ = if (controls.s1ChoiceIndex == 1) firstQ else secondQ
+        val teamAQ = if (activeStarterIsB) secondTeamQ else firstTeamQ
+        val teamBQ = if (activeStarterIsB) firstTeamQ else secondTeamQ
 
         val s1AnsweredIds = s1Answers.mapNotNull { it.contestantId }.toSet()
 
@@ -237,21 +250,83 @@ class SessionWizardViewModel(
 
         val teamAAnsweredCurrent = selectedAxisId?.let { axisAnsweredByTeam(it, teamA?.id) } ?: false
         val teamBAnsweredCurrent = selectedAxisId?.let { axisAnsweredByTeam(it, teamB?.id) } ?: false
-        val teamBHasAnyIndividual = teamBContestants.any { it.id in s1AnsweredIds }
-        val teamAAllIndividual = teamAContestants.isNotEmpty() &&
-            teamAContestants.all { it.id in s1AnsweredIds }
+
+        // Head-to-head pairs for Individual Mode (cycles across ALL contestants in both teams!)
+        val pairCount = maxOf(teamAContestants.size, teamBContestants.size)
+        val s1Pairs = if (selectedAxisId != null && pairCount > 0) {
+            (0 until pairCount).map { p ->
+                val pairStarterIsB = if ((p + axisIndex) % 2 == 0) controls.startingTeamIsB else !controls.startingTeamIsB
+                val cA = teamAContestants.getOrNull(p)
+                val cB = teamBContestants.getOrNull(p)
+                val firstC = if (pairStarterIsB) cB else cA
+                val secondC = if (pairStarterIsB) cA else cB
+                val firstT = if (pairStarterIsB) teamB else teamA
+                val secondT = if (pairStarterIsB) teamA else teamB
+                val q0 = if (axisQuestions.isNotEmpty()) axisQuestions[(p * 2) % axisQuestions.size] else null
+                val q1 = if (axisQuestions.size >= 2) axisQuestions[(p * 2 + 1) % axisQuestions.size] else q0
+                val picked = controls.s1PairChoices[p]
+                val pFirstQ = if (picked == 1) q1 else q0
+                val pSecondQ = if (picked == 1) q0 else q1
+                S1ContestantPair(
+                    pairIndex = p,
+                    firstContestant = firstC,
+                    secondContestant = secondC,
+                    firstTeam = firstT,
+                    secondTeam = secondT,
+                    firstQuestion = pFirstQ,
+                    secondQuestion = pSecondQ,
+                    pickedChoiceIndex = picked,
+                    firstAnswered = firstC != null && firstC.id in s1AnsweredIds,
+                    secondAnswered = secondC != null && secondC.id in s1AnsweredIds
+                )
+            }
+        } else {
+            emptyList()
+        }
+        val activePairIdx = if (s1Pairs.isNotEmpty()) {
+            controls.s1ActivePairIndex.coerceIn(0, s1Pairs.lastIndex)
+        } else {
+            0
+        }
+        val activePair = s1Pairs.getOrNull(activePairIdx)
+
+        val effectiveSecondTurn = when {
+            s1Individual && activePair != null -> {
+                if (activePair.firstContestant == null) true
+                else if (activePair.secondContestant == null) false
+                else controls.s1ViewingSecondTurn || activePair.firstAnswered
+            }
+            else -> {
+                val firstAnswered = if (activeStarterIsB) teamBAnsweredCurrent else teamAAnsweredCurrent
+                controls.s1ViewingSecondTurn || firstAnswered
+            }
+        }
 
         val s1Step = when {
             selectedAxisId == null -> S1Step.PICK_AXIS
-            s1Individual && axisQuestions.size >= 2 -> {
-                if (controls.s1ViewingTeamB || teamBHasAnyIndividual || teamAAllIndividual) {
-                    if (controls.s1ViewingTeamB || teamBHasAnyIndividual) S1Step.ANSWER_TEAM_B else S1Step.ANSWER_TEAM_A
+            s1Individual && activePair != null -> {
+                val turnIsB = if (!effectiveSecondTurn) {
+                    activePair.firstTeam?.id == teamB?.id
                 } else {
-                    S1Step.ANSWER_TEAM_A
+                    activePair.secondTeam?.id == teamB?.id
                 }
+                if (turnIsB) S1Step.ANSWER_TEAM_B else S1Step.ANSWER_TEAM_A
             }
-            controls.s1ViewingTeamB || teamBAnsweredCurrent -> S1Step.ANSWER_TEAM_B
-            else -> S1Step.ANSWER_TEAM_A
+            else -> {
+                val turnIsB = if (!effectiveSecondTurn) activeStarterIsB else !activeStarterIsB
+                if (turnIsB) S1Step.ANSWER_TEAM_B else S1Step.ANSWER_TEAM_A
+            }
+        }
+
+        val effectiveHasSelection = if (s1Individual && activePair != null) {
+            activePair.pickedChoiceIndex != null || activePair.firstAnswered || activePair.secondAnswered
+        } else {
+            controls.s1ChoiceMade || teamAAnsweredCurrent || teamBAnsweredCurrent
+        }
+        val effectiveChoiceIdx = if (s1Individual && activePair != null) {
+            activePair.pickedChoiceIndex ?: 0
+        } else {
+            controls.s1ChoiceIndex
         }
 
         val section1State = Section1State(
@@ -261,7 +336,16 @@ class SessionWizardViewModel(
             axisQuestionCounts = axisQuestionCounts,
             teamAQuestion = teamAQ,
             teamBQuestion = teamBQ,
-            selectedChoiceIndex = controls.s1ChoiceIndex,
+            selectedChoiceIndex = effectiveChoiceIdx,
+            hasStartedSelection = effectiveHasSelection,
+            startingTeamIsB = controls.startingTeamIsB,
+            activeStarterIsB = activeStarterIsB,
+            isSecondTurnInAxis = effectiveSecondTurn,
+            activeFirstTeam = activeFirstTeam,
+            activeSecondTeam = activeSecondTeam,
+            activePairIndex = activePairIdx,
+            pairs = s1Pairs,
+            activePair = activePair,
             teamA = teamA,
             teamB = teamB,
             teamAContestants = teamAContestants,
@@ -367,18 +451,30 @@ class SessionWizardViewModel(
         // -------- Section 4 (جماعية المحاور وتبادل الدور) --------
         val sec4Config = allSections.firstOrNull { it.id == 4 } ?: SectionDefaults.byId(4)
         val q4 = prioritized(4, fallbackAll = true)
+        val q4FilteredByTopic = if (controls.s4Topic == "الكل") {
+            q4
+        } else {
+            q4.filter { it.category.contains(controls.s4Topic) }.ifEmpty { q4 }
+        }
+        val q4AnsweredIds = answers.filter { it.sectionId == 4 }.map { it.questionId }.toSet()
+        val q4Pair = q4FilteredByTopic.filter { it.id !in q4AnsweredIds }.take(2)
+            .ifEmpty { q4FilteredByTopic.take(2) }
         val s4Answers = answers.filter { it.sectionId == 4 }
-        val activeS4Team = (controls.s4TeamId?.let { tid -> teams.firstOrNull { it.id == tid } }) ?: teamA
+        val defaultS4Team = if (controls.startingTeamIsB) teamB else teamA
+        val activeS4Team = (controls.s4TeamId?.let { tid -> teams.firstOrNull { it.id == tid } }) ?: defaultS4Team
         val section4State = Section4State(
             sectionConfig = sec4Config,
             questions = q4,
+            pairQuestions = q4Pair,
             selectedTopic = controls.s4Topic,
-            selectedQuestion = controls.s4QuestionId?.let { qid -> q4.firstOrNull { it.id == qid } }
-                ?: q4.firstOrNull(),
+            selectedQuestion = controls.s4QuestionId?.let { qid -> q4.firstOrNull { it.id == qid } },
+            selectedPairIndex = controls.s4SelectedPairIndex,
             selectedTeam = activeS4Team,
             teams = teams,
             roundsCount = s4Answers.size,
             lastTurnMessage = controls.s4TurnMessage,
+            isQuestionTransferred = controls.s4TransferAttempts > 0 && controls.s4QuestionId != null,
+            transferAttempts = controls.s4TransferAttempts,
             isSubmitted = false
         )
 
@@ -542,10 +638,36 @@ class SessionWizardViewModel(
         return result
     }
 
+    // ============ Shared Starting Team Draw (القرعة) ============
+    fun setStartingTeam(isTeamB: Boolean) {
+        localControls.update { it.copy(startingTeamIsB = isTeamB) }
+    }
+
+    fun flipStartingTeamCoin() {
+        val nextIsB = kotlin.random.Random.nextBoolean()
+        val winnerName = if (nextIsB) {
+            state.value.section1.teamB?.name ?: "الفريق الثاني"
+        } else {
+            state.value.section1.teamA?.name ?: "الفريق الأول"
+        }
+        localControls.update { it.copy(startingTeamIsB = nextIsB) }
+        _events.trySend(WizardEvent.Info("🎲 نتيجة القرعة: يبدأ $winnerName أولاً!"))
+    }
+
     // ============ Section 1 ============
     fun selectAxis(axisId: Int) {
         viewModelScope.launch {
-            localControls.update { it.copy(isBusy = true, s1Error = null, s1ViewingTeamB = false, s1ChoiceIndex = 0) }
+            localControls.update {
+                it.copy(
+                    isBusy = true,
+                    s1Error = null,
+                    s1ViewingSecondTurn = false,
+                    s1ChoiceIndex = 0,
+                    s1ChoiceMade = false,
+                    s1ActivePairIndex = 0,
+                    s1PairChoices = emptyMap()
+                )
+            }
             updateSessionAxis(dayId, axisId)
                 .onFailure { e -> _events.send(WizardEvent.Error(e.message ?: "تعذر حفظ المحور")) }
             localControls.update { it.copy(isBusy = false) }
@@ -553,12 +675,61 @@ class SessionWizardViewModel(
     }
 
     fun selectSection1QuestionChoice(choiceIndex: Int) {
-        localControls.update { it.copy(s1ChoiceIndex = choiceIndex.coerceIn(0, 1)) }
+        val clamped = choiceIndex.coerceIn(0, 1)
+        val s1 = state.value.section1
+        localControls.update {
+            if (s1.isIndividualMode) {
+                it.copy(
+                    s1ChoiceIndex = clamped,
+                    s1ChoiceMade = true,
+                    s1PairChoices = it.s1PairChoices + (s1.activePairIndex to clamped)
+                )
+            } else {
+                it.copy(
+                    s1ChoiceIndex = clamped,
+                    s1ChoiceMade = true
+                )
+            }
+        }
+    }
+
+    fun clearSection1Choice() {
+        val s1 = state.value.section1
+        localControls.update {
+            if (s1.isIndividualMode) {
+                it.copy(
+                    s1ChoiceMade = false,
+                    s1PairChoices = it.s1PairChoices - s1.activePairIndex
+                )
+            } else {
+                it.copy(s1ChoiceMade = false)
+            }
+        }
+    }
+
+    fun selectSection1Pair(pairIndex: Int) {
+        val s1 = state.value.section1
+        if (pairIndex !in s1.pairs.indices) return
+        localControls.update {
+            it.copy(
+                s1ActivePairIndex = pairIndex,
+                s1ViewingSecondTurn = false
+            )
+        }
     }
 
     fun resetAxisSelection() {
         viewModelScope.launch {
-            localControls.update { it.copy(s1ViewingTeamB = false, s1Error = null, s1ChoiceIndex = 0) }
+            localControls.update {
+                it.copy(
+                    s1ViewingSecondTurn = false,
+                    s1Error = null,
+                    s1ChoiceIndex = 0,
+                    s1ChoiceMade = false,
+                    s1ActivePairIndex = 0,
+                    s1PairChoices = emptyMap()
+                )
+            }
             updateSessionAxis(dayId, null)
         }
     }
@@ -569,6 +740,7 @@ class SessionWizardViewModel(
         val cfg = s1.sectionConfig ?: SectionDefaults.byId(1)
         val axisName = s1.axes.firstOrNull { it.id == axisId }?.name ?: "محور $axisId"
         val effectiveQId = questionId ?: -axisId
+        val wasFirstTurn = !s1.isSecondTurnInAxis
 
         viewModelScope.launch {
             localControls.update { it.copy(isBusy = true) }
@@ -582,7 +754,13 @@ class SessionWizardViewModel(
                 pointsOverride = cfg.correctPoints,
                 penaltyOverride = cfg.wrongPenalty,
                 customReason = "الفقرة 1 ($axisName)"
-            ).onFailure { e ->
+            ).onSuccess {
+                if (wasFirstTurn) {
+                    localControls.update { it.copy(s1ViewingSecondTurn = true) }
+                    val nextTeamName = s1.activeSecondTeam?.name ?: "الفريق الآخر"
+                    _events.send(WizardEvent.Info("انتقل الدور تلقائياً إلى $nextTeamName بالسؤال الآخر."))
+                }
+            }.onFailure { e ->
                 _events.send(WizardEvent.Error(e.message ?: "فشل تسجيل النتيجة"))
             }
             localControls.update { it.copy(isBusy = false) }
@@ -595,7 +773,11 @@ class SessionWizardViewModel(
         questionId: Int,
         isCorrect: Boolean
     ) {
-        val cfg = state.value.section1.sectionConfig ?: SectionDefaults.byId(1)
+        val s1 = state.value.section1
+        val cfg = s1.sectionConfig ?: SectionDefaults.byId(1)
+        val activePair = s1.activePair
+        val wasFirstInPair = !s1.isSecondTurnInAxis
+
         viewModelScope.launch {
             localControls.update { it.copy(isBusy = true) }
             submitSessionAnswer(
@@ -607,7 +789,30 @@ class SessionWizardViewModel(
                 isCorrect = isCorrect,
                 pointsOverride = cfg.correctPoints,
                 penaltyOverride = cfg.wrongPenalty
-            ).onFailure { e ->
+            ).onSuccess {
+                if (activePair != null) {
+                    if (wasFirstInPair && activePair.secondContestant != null && !activePair.secondAnswered) {
+                        localControls.update { it.copy(s1ViewingSecondTurn = true) }
+                        _events.send(
+                            WizardEvent.Info(
+                                "انتقل الدور إلى ${activePair.secondContestant.name} بالسؤال المقابل!"
+                            )
+                        )
+                    } else if (s1.activePairIndex + 1 < s1.pairs.size) {
+                        val nextIdx = s1.activePairIndex + 1
+                        localControls.update {
+                            it.copy(
+                                s1ActivePairIndex = nextIdx,
+                                s1ViewingSecondTurn = false,
+                                s1ChoiceMade = false
+                            )
+                        }
+                        val nextPair = s1.pairs[nextIdx]
+                        val nextName = nextPair.firstContestant?.name ?: nextPair.secondContestant?.name ?: "المواجهة التالية"
+                        _events.send(WizardEvent.Info("المواجهة ${nextIdx + 1}: دور $nextName لاختيار رقم 1 أو 2."))
+                    }
+                }
+            }.onFailure { e ->
                 _events.send(WizardEvent.Error(e.message ?: "فشل تسجيل الإجابة"))
             }
             localControls.update { it.copy(isBusy = false) }
@@ -615,24 +820,14 @@ class SessionWizardViewModel(
     }
 
     fun nextAfterTeamA() {
-        val s1 = state.value.section1
-        if (s1.isIndividualMode && !s1.teamAContestants.all { it.id in s1.answeredContestantIds }) {
-            _events.trySend(WizardEvent.Error("يجب تسجيل إجابة كل متسابق في الفريق الأول"))
-            return
-        }
-        localControls.update { it.copy(s1ViewingTeamB = true) }
+        localControls.update { it.copy(s1ViewingSecondTurn = true) }
     }
 
     fun backToTeamA() {
-        localControls.update { it.copy(s1ViewingTeamB = false) }
+        localControls.update { it.copy(s1ViewingSecondTurn = false) }
     }
 
     fun nextAfterTeamB() {
-        val s1 = state.value.section1
-        if (s1.isIndividualMode && !s1.teamBContestants.all { it.id in s1.answeredContestantIds }) {
-            _events.trySend(WizardEvent.Error("يجب تسجيل إجابة كل متسابق في الفريق الثاني"))
-            return
-        }
         finishSection1()
     }
 
@@ -752,15 +947,56 @@ class SessionWizardViewModel(
 
     // ============ Section 4 ============
     fun selectSection4Topic(topic: String) {
-        localControls.update { it.copy(s4Topic = topic, s4QuestionId = null) }
+        localControls.update {
+            it.copy(
+                s4Topic = topic,
+                s4QuestionId = null,
+                s4SelectedPairIndex = null,
+                s4TransferAttempts = 0
+            )
+        }
+    }
+
+    fun selectSection4PairCard(cardIndex: Int) {
+        val q = state.value.section4.pairQuestions.getOrNull(cardIndex) ?: return
+        localControls.update {
+            it.copy(
+                s4QuestionId = q.id,
+                s4SelectedPairIndex = cardIndex,
+                s4TransferAttempts = 0,
+                s4TurnMessage = null
+            )
+        }
     }
 
     fun selectSection4Question(question: Question) {
-        localControls.update { it.copy(s4QuestionId = question.id, s4TurnMessage = null) }
+        val pairIdx = state.value.section4.pairQuestions.indexOfFirst { it.id == question.id }.takeIf { it >= 0 }
+        localControls.update {
+            it.copy(
+                s4QuestionId = question.id,
+                s4SelectedPairIndex = pairIdx,
+                s4TransferAttempts = 0,
+                s4TurnMessage = null
+            )
+        }
     }
 
     fun selectSection4Team(team: Team) {
         localControls.update { it.copy(s4TeamId = team.id) }
+    }
+
+    fun skipSection4Question() {
+        val s4 = state.value.section4
+        val otherTeam = s4.selectedTeam?.let { cur -> s4.teams.firstOrNull { it.id != cur.id } }
+        localControls.update {
+            it.copy(
+                s4QuestionId = null,
+                s4SelectedPairIndex = null,
+                s4TransferAttempts = 0,
+                s4TeamId = otherTeam?.id ?: it.s4TeamId,
+                s4TurnMessage = "تم تخطي السؤال وتجهيز بطاقتين جديدتين (1 و2)."
+            )
+        }
     }
 
     fun submitSection4(isCorrect: Boolean) {
@@ -785,19 +1021,30 @@ class SessionWizardViewModel(
                 submitSection4(dayId, question.id, team.id, isCorrect)
             }
             result.onSuccess {
+                val nextTeamId = otherTeam?.id ?: team.id
+                val pts = cfg.correctPoints.coerceAtLeast(1)
                 if (isCorrect) {
-                    val msg = "✓ أجاب ${team.name} (+${cfg.correctPoints.coerceAtLeast(1)})"
+                    // الإجابة صحيحة: تُمنح النقطة ويُجهَّز زوج بطاقات جديد (1 و2) للفريق الآخر
+                    val msg = if (otherTeam != null) {
+                        "✓ أجاب ${team.name} (+$pts) • تحوّل الدور إلى ${otherTeam.name} لاختيار بطاقة جديدة (1 أو 2)"
+                    } else {
+                        "✓ أجاب ${team.name} (+$pts)"
+                    }
                     localControls.update {
                         it.copy(
                             isBusy = false,
                             s4QuestionId = null,
+                            s4SelectedPairIndex = null,
+                            s4TransferAttempts = 0,
+                            s4TeamId = nextTeamId,
                             s4TurnMessage = msg
                         )
                     }
+                    _events.send(WizardEvent.Info(msg))
                 } else {
-                    val nextTeamId = otherTeam?.id ?: team.id
+                    // الإجابة خاطئة: يُخصم -1 ويتحول *نفس السؤال* إلى الفريق الآخر
                     val msg = if (otherTeam != null) {
-                        "✗ أخطأ ${team.name} (${cfg.wrongPenalty}) وتحوّل الدور إلى ${otherTeam.name}"
+                        "✗ أخطأ ${team.name} (${cfg.wrongPenalty}) • تحوّل نفس السؤال إلى ${otherTeam.name}!"
                     } else {
                         "✗ أخطأ ${team.name} (${cfg.wrongPenalty})"
                     }
@@ -805,6 +1052,7 @@ class SessionWizardViewModel(
                         it.copy(
                             isBusy = false,
                             s4TeamId = nextTeamId,
+                            s4TransferAttempts = it.s4TransferAttempts + 1,
                             s4TurnMessage = msg
                         )
                     }
@@ -1058,12 +1306,8 @@ class SessionWizardViewModel(
             localControls.update { it.copy(isBusy = true) }
             undoLastAnswer(dayId)
                 .onSuccess { undoneSectionId ->
-                    val s1 = state.value.section1
                     if (undoneSectionId == 1) {
-                        val teamBHasAny = s1.teamBContestants.any { it.id in s1.answeredContestantIds }
-                        if (!teamBHasAny) {
-                            localControls.update { it.copy(s1ViewingTeamB = false) }
-                        }
+                        localControls.update { it.copy(s1ViewingSecondTurn = false) }
                     }
                     if (undoneSectionId == 5) {
                         localControls.update {
@@ -1147,10 +1391,10 @@ class SessionWizardViewModel(
     fun switchActiveTeamByName(teamName: String) {
         val teams = state.value.teams
         val target = teams.firstOrNull { it.name.equals(teamName.trim(), ignoreCase = true) } ?: return
-        val isTeamB = teams.getOrNull(1)?.id == target.id
+        val isSecondTurn = state.value.section1.activeSecondTeam?.id == target.id
         localControls.update {
             it.copy(
-                s1ViewingTeamB = isTeamB,
+                s1ViewingSecondTurn = isSecondTurn,
                 s4TeamId = target.id
             )
         }

@@ -287,6 +287,10 @@ service cloud.firestore {
             request.auth.token.email_verified == true &&
             ('email' in request.auth.token) &&
             request.auth.token.email is string &&
+            (
+              existing().email.matches('.*@ramadanquiz\\.local$') ||
+              existing().email.lower() == request.auth.token.email.lower()
+            ) &&
             incoming().email.lower() == request.auth.token.email.lower() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'email', 'updatedAt'

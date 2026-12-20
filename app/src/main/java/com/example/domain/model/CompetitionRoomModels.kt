@@ -190,7 +190,10 @@ data class CommitteeAction(
 
 sealed interface ParsedBroadcastLink {
     data class CloudRoom(val roomId: String, val token: String) : ParsedBroadcastLink
-    data class LocalLan(val baseUrl: String) : ParsedBroadcastLink
+    data class LocalLan(
+        val baseUrl: String,
+        val tlsFingerprint: String? = null
+    ) : ParsedBroadcastLink
     data object Invalid : ParsedBroadcastLink
 }
 
@@ -203,7 +206,8 @@ data class CommitteeSessionInfo(
     val isLanMode: Boolean,
     val lanBaseUrl: String = "",
     val competitionName: String = "",
-    val permissions: CommitteePermissions
+    val permissions: CommitteePermissions,
+    val tlsFingerprint: String? = null
 )
 
 data class TeamLeaderAccount(
@@ -225,14 +229,16 @@ data class TeamLeaderSessionInfo(
     val leaderName: String,
     val authProof: String,
     val hostPin: String,
-    val competitionName: String = ""
+    val competitionName: String = "",
+    val tlsFingerprint: String? = null
 )
 
 object LocalBroadcastCodeCodec {
     private const val ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // 32 chars (no 0/O/1/I)
     private const val PREFIX = "LB"
+    private const val PREFIX_HTTPS = "LS"
 
-    fun encode(ipAddress: String, port: Int): String? {
+    fun encode(ipAddress: String, port: Int, useHttps: Boolean = false): String? {
         val parts = ipAddress.trim().split('.')
         if (parts.size != 4) return null
         val octets = parts.map { it.toIntOrNull() ?: return null }
@@ -254,7 +260,8 @@ object LocalBroadcastCodeCodec {
             value = value ushr 5
         }
         val body = String(chars)
-        return "$PREFIX-${body.substring(0, 4)}-${body.substring(4, 8)}-${body.substring(8, 12)}"
+        val activePrefix = if (useHttps) PREFIX_HTTPS else PREFIX
+        return "$activePrefix-${body.substring(0, 4)}-${body.substring(4, 8)}-${body.substring(8, 12)}"
     }
 
     fun decodeToBaseUrl(rawInput: String): String? {
@@ -262,8 +269,9 @@ object LocalBroadcastCodeCodec {
             .replace(" ", "")
             .replace("-", "")
             .replace("_", "")
-        val body = when {
-            clean.startsWith(PREFIX) && clean.length == 14 -> clean.substring(2)
+        val (scheme, body) = when {
+            clean.startsWith(PREFIX) && clean.length == 14 -> "http" to clean.substring(2)
+            clean.startsWith(PREFIX_HTTPS) && clean.length == 14 -> "https" to clean.substring(2)
             else -> return null
         }
         var combined60 = 0L
@@ -283,12 +291,12 @@ object LocalBroadcastCodeCodec {
         val o2 = ((ipBits ushr 8) and 0xFFL).toInt()
         val o3 = (ipBits and 0xFFL).toInt()
         if (port !in 1..65535) return null
-        return "http://$o0.$o1.$o2.$o3:$port"
+        return "$scheme://$o0.$o1.$o2.$o3:$port"
     }
 
     fun looksLikeLocalCode(rawInput: String): Boolean {
         val clean = rawInput.trim().uppercase().replace(" ", "").replace("-", "")
-        return clean.startsWith(PREFIX) && clean.length >= 6
+        return (clean.startsWith(PREFIX) || clean.startsWith(PREFIX_HTTPS)) && clean.length >= 6
     }
 
     private fun computeChecksum12(payload48: Long): Long {
@@ -314,7 +322,7 @@ object BroadcastLinkParser {
         val raw = rawInput.trim()
         if (raw.isBlank()) return ParsedBroadcastLink.Invalid
 
-        // Compact offline local broadcast code (LB-XXXX-XXXX-XXXX)
+        // Compact offline local broadcast code (LB-... for HTTP, LS-... for HTTPS)
         LocalBroadcastCodeCodec.decodeToBaseUrl(raw)?.let { baseUrl ->
             return ParsedBroadcastLink.LocalLan(baseUrl = baseUrl)
         }
@@ -324,13 +332,19 @@ object BroadcastLinkParser {
             return ParsedBroadcastLink.CloudRoom(roomId = raw.uppercase(), token = "")
         }
 
-        // Local LAN URL (Wi-Fi / hotspot IP, including /tv or /team paths)
+        // Local LAN URL (Wi-Fi / hotspot IP, including /tv, /team or ?fp=... paths)
         val uri = runCatching { URI(if (raw.contains("://")) raw else "http://$raw") }.getOrNull()
         val host = uri?.host.orEmpty().lowercase()
-        if (uri != null && (isLocalHost(host) || raw.startsWith("http://192.168.") || raw.startsWith("http://10.") || raw.startsWith("http://172."))) {
+        if (uri != null && (isLocalHost(host) || raw.startsWith("http://192.168.") || raw.startsWith("https://192.168.") || raw.startsWith("http://10.") || raw.startsWith("https://10.") || raw.startsWith("http://172.") || raw.startsWith("https://172."))) {
             val port = if (uri.port > 0) ":${uri.port}" else ""
             val scheme = if (uri.scheme.equals("https", true)) "https" else "http"
-            return ParsedBroadcastLink.LocalLan(baseUrl = "$scheme://$host$port")
+            val fp = uri.rawQuery
+                ?.let { parseQueryParams(it)["fp"] }
+                ?.trim()
+                ?.replace(":", "")
+                ?.lowercase()
+                ?.takeIf { it.matches(Regex("^[0-9a-f]{64}$")) }
+            return ParsedBroadcastLink.LocalLan(baseUrl = "$scheme://$host$port", tlsFingerprint = fp)
         }
 
         // Cloud link or app deep link with query params (?room=...&token=...)
@@ -390,15 +404,59 @@ object RoomSecurityCrypto {
     fun generateBroadcastToken(length: Int = 16): String =
         randomChars(TOKEN_CHARS, length)
 
-    fun generatePin(digits: Int = 4): String {
+    fun generatePin(digits: Int = 6): String {
         val safeDigits = digits.coerceIn(4, 6)
-        val min = Math.pow(10.0, (safeDigits - 1).toDouble()).toInt()
-        val max = Math.pow(10.0, safeDigits.toDouble()).toInt() - 1
-        return (min + secureRandom.nextInt(max - min + 1)).toString()
+        repeat(64) {
+            val pool = ('0'..'9').toMutableList()
+            val firstIdx = 1 + secureRandom.nextInt(9) // non-zero leading digit
+            val firstChar = pool.removeAt(firstIdx)
+            val sb = StringBuilder(safeDigits).append(firstChar)
+            repeat(safeDigits - 1) {
+                val nextIdx = secureRandom.nextInt(pool.size)
+                sb.append(pool.removeAt(nextIdx))
+            }
+            val candidate = sb.toString()
+            if (!isSequentialDigits(candidate)) {
+                return candidate
+            }
+        }
+        return if (safeDigits == 6) "482915" else "4829"
     }
 
+    fun validateStrongSixDigitPin(pin: String): String? {
+        val clean = pin.trim()
+        if (!clean.matches(Regex("^\\d{6}$"))) {
+            return "يجب أن يتكون الرمز من 6 أرقام."
+        }
+        if (clean.toSet().size < 6) {
+            return "يجب أن تكون أرقام الرمز الـ 6 غير مكررة (مثال: 482915)."
+        }
+        if (isSequentialDigits(clean)) {
+            return "اختر رمزاً غير متسلسل (تجنب الأرقام المتتالية مثل 123456)."
+        }
+        return null
+    }
+
+    fun validateTeamLeaderPassword(raw: String): String? {
+        val clean = raw.trim()
+        if (clean.length < 6) {
+            return "كلمة المرور يجب أن تتكون من 6 أرقام أو أحرف على الأقل."
+        }
+        if (clean.all { it.isDigit() }) {
+            return validateStrongSixDigitPin(clean)
+        }
+        if (clean.toSet().size < 5) {
+            return "استخدم كلمة مرور غير مكررة (5 رموز مختلفة على الأقل)."
+        }
+        return null
+    }
+
+    private fun isSequentialDigits(digits: String): Boolean =
+        "0123456789".contains(digits) || "9876543210".contains(digits)
+
     fun generateLeaderPassword(length: Int = 6): String =
-        randomChars("23456789ABCDEFGHJKLMNPQRSTUVWXYZ", length.coerceIn(4, 12))
+        if (length == 6) generatePin(6)
+        else randomChars("23456789ABCDEFGHJKLMNPQRSTUVWXYZ", length.coerceIn(6, 12))
 
     fun generateSalt(length: Int = 16): String =
         randomChars(TOKEN_CHARS, length)

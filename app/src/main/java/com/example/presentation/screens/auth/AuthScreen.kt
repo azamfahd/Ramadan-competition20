@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
@@ -48,7 +49,6 @@ import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PhonelinkLock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TimerOff
@@ -93,6 +93,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.network.DiscoveredLanRoom
 import com.example.data.preferences.LocalActivationRequestState
 import com.example.data.preferences.LocalTrialState
 import com.example.domain.model.AccessRole
@@ -125,6 +126,9 @@ fun AuthScreen(
     onClearLocalRequest: () -> Unit = {},
     initialViewerUrl: String = "",
     initialTeamLeaderHost: String = "",
+    discoveredLanRooms: List<DiscoveredLanRoom> = emptyList(),
+    isDiscoveringLan: Boolean = false,
+    onRefreshLanDiscovery: () -> Unit = {},
     isJoiningCommittee: Boolean = false,
     committeeError: String? = null,
     isJoiningTeamLeader: Boolean = false,
@@ -298,6 +302,9 @@ fun AuthScreen(
                                 EntryPortalMode.VIEWER -> {
                                     ViewerEntryCard(
                                         initialUrl = initialViewerUrl,
+                                        discoveredRooms = discoveredLanRooms,
+                                        isDiscoveringRooms = isDiscoveringLan,
+                                        onRefreshDiscovery = onRefreshLanDiscovery,
                                         onOpenBroadcast = onOpenViewerBroadcast
                                     )
                                 }
@@ -305,6 +312,9 @@ fun AuthScreen(
                                 EntryPortalMode.TEAM_LEADER -> {
                                     TeamLeaderEntryCard(
                                         initialHostOrCode = initialTeamLeaderHost,
+                                        discoveredRooms = discoveredLanRooms,
+                                        isDiscoveringRooms = isDiscoveringLan,
+                                        onRefreshDiscovery = onRefreshLanDiscovery,
                                         isLoading = isJoiningTeamLeader,
                                         errorMessage = teamLeaderError,
                                         onJoinTeamLeader = onJoinTeamLeader
@@ -351,6 +361,9 @@ fun AuthScreen(
                             when (currentTab) {
                                 AdminPanelTab.COMMITTEE -> {
                                     CommitteeEntryCard(
+                                        discoveredRooms = discoveredLanRooms,
+                                        isDiscoveringRooms = isDiscoveringLan,
+                                        onRefreshDiscovery = onRefreshLanDiscovery,
                                         isLoading = isJoiningCommittee,
                                         errorMessage = committeeError,
                                         onJoinCommittee = onJoinCommittee
@@ -1164,7 +1177,7 @@ private fun ActivationRequestFormCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("جارٍ الإرسال والتحقق من الحفظ…", fontWeight = FontWeight.Bold)
                 } else {
-                    Icon(Icons.Filled.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("إرسال طلب التفعيل إلى قاعدة البيانات", fontWeight = FontWeight.Bold)
                 }
@@ -1293,7 +1306,7 @@ private fun DedicatedWaitingApprovalView(
     val submittedDateText = remember(activation.updatedAtMillis, activation.createdAtMillis) {
         val millis = activation.updatedAtMillis ?: activation.createdAtMillis
         if (millis != null) {
-            SimpleDateFormat("yyyy/MM/dd - hh:mm a", Locale("ar")).format(Date(millis))
+            SimpleDateFormat("yyyy/MM/dd - hh:mm a", Locale.forLanguageTag("ar")).format(Date(millis))
         } else {
             "الآن (تم الحفظ بالسحابة)"
         }

@@ -597,11 +597,23 @@ test("Device activation request without Google Sign-In: allows strictly validate
     })
   );
 
-  // Later in Settings, verified Google user can link ONLY their own verified email to the approved device doc
+  // Later in Settings, verified Google user can link ONLY their own verified email to an unlinked device doc
   await assertSucceeds(
     aliceDb.collection("activations").doc(devDocId).update({
       email: ALICE_EMAIL,
       updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Another user cannot hijack or overwrite the already-linked email on that device doc
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: BOB_EMAIL,
+    email_verified: true,
+  }).firestore();
+  await assertFails(
+    bobDb.collection("activations").doc(devDocId).update({
+      email: BOB_EMAIL,
+      updatedAt: new Date(Date.now() - 450),
     })
   );
 

@@ -39,6 +39,9 @@ class LanClientRepository {
     fun normalizeBaseUrl(rawInput: String): String {
         val parsed = BroadcastLinkParser.parse(rawInput)
         if (parsed is ParsedBroadcastLink.LocalLan) {
+            if (!parsed.tlsFingerprint.isNullOrBlank()) {
+                LocalTlsTrustRegistry.rememberFromRawLink(parsed.baseUrl, parsed.tlsFingerprint)
+            }
             val base = parsed.baseUrl.removeSuffix("/")
             return if (base.substringAfter("://").contains(":")) base else "$base:8080"
         }
@@ -55,11 +58,16 @@ class LanClientRepository {
         }
     }
 
-    suspend fun fetchState(baseUrl: String): Result<LanRemoteSnapshot> = withContext(Dispatchers.IO) {
+    suspend fun fetchState(
+        baseUrl: String,
+        tlsFingerprint: String? = null
+    ): Result<LanRemoteSnapshot> = withContext(Dispatchers.IO) {
         var conn: HttpURLConnection? = null
         try {
             val cleanBase = normalizeBaseUrl(baseUrl)
-            conn = (URL("$cleanBase/api/state").openConnection() as HttpURLConnection).apply {
+            val fullUrl = "$cleanBase/api/state"
+            conn = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
+                LocalTlsTrustRegistry.configureConnectionIfHttps(this, fullUrl, tlsFingerprint)
                 requestMethod = "GET"
                 connectTimeout = 3500
                 readTimeout = 3500
@@ -85,7 +93,8 @@ class LanClientRepository {
         hostOrCode: String,
         leaderName: String,
         password: String,
-        deviceName: String
+        deviceName: String,
+        tlsFingerprint: String? = null
     ): Result<TeamLeaderSessionInfo> {
         val cleanInput = hostOrCode.trim()
         val parsed = BroadcastLinkParser.parse(cleanInput)
@@ -95,12 +104,16 @@ class LanClientRepository {
                     if (LocalBroadcastCodeCodec.looksLikeLocalCode(cleanInput)) {
                         "رمز البث المحلي غير صحيح. تأكد من جميع الحروف والأرقام."
                     } else {
-                        "أدخل رمز البث المحلي (LB-...) أو رابط الشبكة المحلية (http://192.168.x.x:8080)."
+                        "أدخل رمز البث المحلي (LB-... / LS-...) أو رابط الشبكة المحلية."
                     }
                 )
             )
         }
         val cleanBase = parsed.baseUrl
+        val resolvedFp = tlsFingerprint ?: parsed.tlsFingerprint
+        if (!resolvedFp.isNullOrBlank()) {
+            LocalTlsTrustRegistry.rememberFromRawLink(cleanBase, resolvedFp)
+        }
         val localCode = cleanInput.takeIf { LocalBroadcastCodeCodec.decodeToBaseUrl(it) != null }
             ?.uppercase()
             .orEmpty()
@@ -109,7 +122,8 @@ class LanClientRepository {
             payload = JSONObject()
                 .put("leaderName", leaderName.trim())
                 .put("password", password.trim())
-                .put("deviceName", deviceName.trim())
+                .put("deviceName", deviceName.trim()),
+            tlsFingerprint = resolvedFp
         ).map { obj ->
             TeamLeaderSessionInfo(
                 baseUrl = cleanBase,
@@ -119,7 +133,8 @@ class LanClientRepository {
                 leaderName = obj.optString("leaderName", leaderName.trim()),
                 authProof = obj.optString("authProof"),
                 hostPin = obj.optString("sessionPin"),
-                competitionName = obj.optString("competitionName", "المسابقة الرمضانية")
+                competitionName = obj.optString("competitionName", "المسابقة الرمضانية"),
+                tlsFingerprint = resolvedFp
             )
         }
     }
@@ -128,14 +143,16 @@ class LanClientRepository {
         baseUrl: String,
         pin: String,
         teamId: Int,
-        leaderAuthProof: String? = null
+        leaderAuthProof: String? = null,
+        tlsFingerprint: String? = null
     ): Result<Pair<Boolean, Int>> = postJson(
         url = "${normalizeBaseUrl(baseUrl)}/api/buzz",
         payload = JSONObject().apply {
             put("pin", pin)
             put("teamId", teamId)
             if (!leaderAuthProof.isNullOrBlank()) put("leaderAuthProof", leaderAuthProof)
-        }
+        },
+        tlsFingerprint = tlsFingerprint
     ).map { obj -> obj.optBoolean("isFirst", false) to obj.optInt("rank", 1) }
 
     suspend fun submitAnswer(
@@ -144,7 +161,8 @@ class LanClientRepository {
         teamId: Int,
         answerText: String,
         optionIndex: Int? = null,
-        leaderAuthProof: String? = null
+        leaderAuthProof: String? = null,
+        tlsFingerprint: String? = null
     ): Result<Unit> = postJson(
         url = "${normalizeBaseUrl(baseUrl)}/api/answer",
         payload = JSONObject().apply {
@@ -153,14 +171,20 @@ class LanClientRepository {
             put("answerText", answerText)
             if (optionIndex != null) put("optionIndex", optionIndex)
             if (!leaderAuthProof.isNullOrBlank()) put("leaderAuthProof", leaderAuthProof)
-        }
+        },
+        tlsFingerprint = tlsFingerprint
     ).map { }
 
-    private suspend fun postJson(url: String, payload: JSONObject): Result<JSONObject> =
+    private suspend fun postJson(
+        url: String,
+        payload: JSONObject,
+        tlsFingerprint: String? = null
+    ): Result<JSONObject> =
         withContext(Dispatchers.IO) {
             var conn: HttpURLConnection? = null
             try {
                 conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    LocalTlsTrustRegistry.configureConnectionIfHttps(this, url, tlsFingerprint)
                     requestMethod = "POST"
                     doOutput = true
                     connectTimeout = 4000

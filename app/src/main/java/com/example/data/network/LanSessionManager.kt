@@ -30,18 +30,22 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedWriter
+import java.io.EOFException
+import java.io.File
+import java.io.InputStream
 import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import kotlin.random.Random
+import javax.net.ssl.SSLServerSocket
 
 data class ConnectedTeamClient(
     val teamId: Int,
@@ -68,11 +72,18 @@ data class TeamAnswerSubmission(
 data class LanHostStatus(
     val isRunning: Boolean = false,
     val isBroadcastLive: Boolean = false,
+    val useHttps: Boolean = false,
+    val tlsFingerprint: String? = null,
+    val shortTlsFingerprint: String? = null,
+    val nsdRegistered: Boolean = false,
+    val nsdServiceName: String? = null,
     val roomId: String = "",
     val broadcastToken: String = "",
     val hostIp: String? = null,
     val port: Int = 8080,
-    val pinCode: String = "1447",
+    val pinCode: String = "482915",
+    val allowTeamJoin: Boolean = false,
+    val isPinRevealed: Boolean = false,
     val connectedClients: List<ConnectedTeamClient> = emptyList(),
     val committeeConnectedNames: List<String> = emptyList(),
     val buzzerLocked: Boolean = false,
@@ -80,17 +91,23 @@ data class LanHostStatus(
     val teamSubmissions: Map<Int, TeamAnswerSubmission> = emptyMap(),
     val errorMessage: String? = null
 ) {
-    val baseUrl: String? get() = hostIp?.let { "http://$it:$port" }
+    val protocolScheme: String get() = if (useHttps) "https" else "http"
+    val wsScheme: String get() = if (useHttps) "wss" else "ws"
+    val baseUrl: String? get() = hostIp?.let { "$protocolScheme://$it:$port" }
     val tvUrl: String? get() = baseUrl?.let { "$it/tv" }
     val teamUrl: String? get() = baseUrl?.let { "$it/team" }
-    val localBroadcastCode: String? get() = hostIp?.let { LocalBroadcastCodeCodec.encode(it, port) }
+    val wsUrl: String? get() = hostIp?.let { "$wsScheme://$it:$port/api/ws" }
+    val certUrl: String? get() = if (useHttps) baseUrl?.let { "$it/cert.crt" } else null
+    val localBroadcastCode: String? get() = hostIp?.let { LocalBroadcastCodeCodec.encode(it, port, useHttps = useHttps) }
     val buzzerWinner: BuzzerPress? get() = buzzerQueue.firstOrNull()
 }
 
 class LanSessionManager(
     private val audienceHolder: AudienceDisplayStateHolder,
     private val audioPlayer: QuizAudioPlayer? = null,
-    private val settingsRepository: SettingsRepository? = null
+    private val settingsRepository: SettingsRepository? = null,
+    private val nsdManager: LanNsdDiscoveryManager? = null,
+    private val tlsCertManager: LocalTlsCertificateManager = LocalTlsCertificateManager()
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _status = MutableStateFlow(LanHostStatus(pinCode = generatePin()))
@@ -100,9 +117,11 @@ class LanSessionManager(
     private var acceptThread: Thread? = null
     private var executor: ExecutorService? = null
     private var snapshotCollectorJob: Job? = null
+    private var nsdStatusJob: Job? = null
     private var sseDispatchJob: Job? = null
     private val sseBroadcastSignal = Channel<Unit>(Channel.CONFLATED)
     private val sseClients = CopyOnWriteArrayList<SseClient>()
+    private val wsClients = CopyOnWriteArrayList<WsClient>()
     private val stateLock = Any()
     @Volatile
     private var localCommitteeMembers: List<CommitteeMember> = emptyList()
@@ -114,6 +133,7 @@ class LanSessionManager(
     private var accountSuspensionReason: String? = null
     private val committeeFailedAttempts = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
     private val teamLeaderFailedAttempts = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
+    private val pinAuthFailedAttempts = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
     private val _incomingCommitteeActions = MutableSharedFlow<CommitteeAction>(extraBufferCapacity = 32)
     val incomingCommitteeActions: SharedFlow<CommitteeAction> = _incomingCommitteeActions.asSharedFlow()
 
@@ -155,7 +175,7 @@ class LanSessionManager(
     }
 
     fun setBroadcastLive(live: Boolean) {
-        val effectiveLive = live && activeSuspensionReason() == null
+        val effectiveLive = (live || _status.value.isRunning) && activeSuspensionReason() == null
         _status.update { it.copy(isBroadcastLive = effectiveLive) }
         broadcastSse()
     }
@@ -174,34 +194,63 @@ class LanSessionManager(
         teamLeaderAccounts = accounts
     }
 
-    fun startServer(preferredPort: Int = 8080): Result<LanHostStatus> {
+    fun setProtocolHttps(enabled: Boolean) {
+        val current = _status.value
+        if (current.useHttps == enabled) return
+        val wasRunning = current.isRunning && serverSocket != null && serverSocket?.isClosed == false
+        val previousPort = current.port
+        _status.update { it.copy(useHttps = enabled, errorMessage = null) }
+        if (wasRunning) {
+            stopServer()
+            startServer(preferredPort = previousPort, useHttps = enabled)
+        }
+    }
+
+    fun exportCertificateFile(): File? {
+        val ip = _status.value.hostIp ?: detectLocalIpAddress() ?: "127.0.0.1"
+        return tlsCertManager.exportCertificateFile(ip)
+    }
+
+    fun startServer(preferredPort: Int = 8080, useHttps: Boolean = _status.value.useHttps): Result<LanHostStatus> {
         activeSuspensionReason()?.let { reason ->
             _status.update { it.copy(isRunning = false, isBroadcastLive = false, errorMessage = reason) }
             return Result.failure(IllegalStateException(reason))
         }
         val currentSocket = serverSocket
-        if (_status.value.isRunning && currentSocket != null && !currentSocket.isClosed) {
+        if (_status.value.isRunning && _status.value.useHttps == useHttps && currentSocket != null && !currentSocket.isClosed) {
             val refreshedIp = detectLocalIpAddress() ?: _status.value.hostIp
             _status.update { it.copy(hostIp = refreshedIp, errorMessage = null) }
             return Result.success(_status.value)
         }
+        if (currentSocket != null && !currentSocket.isClosed) {
+            stopServer()
+        }
 
         return runCatching {
-            val boundSocket = openSocket(preferredPort)
             val ip = detectLocalIpAddress() ?: "127.0.0.1"
+            val tlsIdentity = if (useHttps) tlsCertManager.getOrCreateIdentity(ip) else null
+            val boundSocket = openSocket(preferredPort, tlsIdentity)
             serverSocket = boundSocket
             executor = ThreadPoolExecutor(
-                4,
-                24,
+                8,
+                72,
                 30L,
                 TimeUnit.SECONDS,
-                LinkedBlockingQueue(64),
-                ThreadPoolExecutor.DiscardOldestPolicy()
+                SynchronousQueue()
             )
+
+            if (tlsIdentity != null) {
+                LocalTlsTrustRegistry.rememberHostFingerprint(ip, boundSocket.localPort, tlsIdentity.fingerprintHex)
+                LocalTlsTrustRegistry.rememberHostFingerprint("127.0.0.1", boundSocket.localPort, tlsIdentity.fingerprintHex)
+            }
 
             _status.update {
                 it.copy(
                     isRunning = true,
+                    isBroadcastLive = true,
+                    useHttps = useHttps,
+                    tlsFingerprint = tlsIdentity?.fingerprintHex,
+                    shortTlsFingerprint = tlsIdentity?.shortFingerprint,
                     hostIp = ip,
                     port = boundSocket.localPort,
                     errorMessage = if (ip == "127.0.0.1") {
@@ -210,16 +259,51 @@ class LanSessionManager(
                 )
             }
 
+            val compName = audienceHolder.snapshot.value.competitionName
+            nsdManager?.registerHostService(
+                competitionName = compName,
+                port = boundSocket.localPort,
+                useHttps = useHttps,
+                tlsFingerprint = tlsIdentity?.fingerprintHex
+            )
+
+            nsdStatusJob?.cancel()
+            if (nsdManager != null) {
+                nsdStatusJob = scope.launch {
+                    launch {
+                        nsdManager.isRegistered.collect { reg ->
+                            _status.update { it.copy(nsdRegistered = reg) }
+                        }
+                    }
+                    launch {
+                        nsdManager.registeredServiceName.collect { svcName ->
+                            _status.update { it.copy(nsdServiceName = svcName) }
+                        }
+                    }
+                }
+            }
+
             sseDispatchJob?.cancel()
             sseDispatchJob = scope.launch {
                 for (unused in sseBroadcastSignal) {
-                    flushSseClients()
+                    flushLiveClients()
                 }
             }
 
             snapshotCollectorJob?.cancel()
             snapshotCollectorJob = scope.launch {
-                audienceHolder.snapshot.collect {
+                var lastAdvertisedName = compName
+                audienceHolder.snapshot.collect { snap ->
+                    if (nsdManager != null && snap.competitionName != lastAdvertisedName && _status.value.isRunning) {
+                        lastAdvertisedName = snap.competitionName
+                        val stNow = _status.value
+                        nsdManager.registerHostService(
+                            competitionName = snap.competitionName,
+                            port = stNow.port,
+                            useHttps = stNow.useHttps,
+                            tlsFingerprint = stNow.tlsFingerprint
+                        )
+                    }
                     broadcastSse()
                 }
             }
@@ -228,7 +312,16 @@ class LanSessionManager(
                 while (!boundSocket.isClosed) {
                     try {
                         val client = boundSocket.accept()
-                        executor?.submit { handleClient(client) }
+                        val exec = executor
+                        if (exec != null) {
+                            runCatching {
+                                exec.submit { handleClient(client) }
+                            }.onFailure {
+                                runCatching { client.close() }
+                            }
+                        } else {
+                            runCatching { client.close() }
+                        }
                     } catch (_: Exception) {
                         break
                     }
@@ -247,16 +340,44 @@ class LanSessionManager(
     fun stopServer() {
         snapshotCollectorJob?.cancel()
         snapshotCollectorJob = null
+        nsdStatusJob?.cancel()
+        nsdStatusJob = null
+        nsdManager?.unregisterHostService()
         sseDispatchJob?.cancel()
         sseDispatchJob = null
         sseClients.forEach { it.close() }
         sseClients.clear()
+        wsClients.forEach { it.close() }
+        wsClients.clear()
         runCatching { serverSocket?.close() }
         serverSocket = null
         executor?.shutdownNow()
         executor = null
         acceptThread = null
-        _status.update { it.copy(isRunning = false) }
+        _status.update {
+            it.copy(
+                isRunning = false,
+                isBroadcastLive = false,
+                allowTeamJoin = false,
+                isPinRevealed = false,
+                nsdRegistered = false,
+                nsdServiceName = null,
+                pinCode = generatePin()
+            )
+        }
+    }
+
+    fun setAllowTeamJoin(allowed: Boolean) {
+        _status.update {
+            it.copy(
+                allowTeamJoin = allowed,
+                isPinRevealed = allowed
+            )
+        }
+    }
+
+    fun setPinRevealed(revealed: Boolean) {
+        _status.update { it.copy(isPinRevealed = revealed) }
     }
 
     fun regeneratePin() {
@@ -284,19 +405,51 @@ class LanSessionManager(
     }
 
     fun refreshLocalIp() {
-        val ip = detectLocalIpAddress() ?: _status.value.hostIp
-        _status.update { it.copy(hostIp = ip) }
+        scope.launch {
+            val ip = detectLocalIpAddress() ?: _status.value.hostIp
+            val st = _status.value
+            if (st.isRunning && st.useHttps && ip != null && ip != st.hostIp) {
+                val id = tlsCertManager.getOrCreateIdentity(ip)
+                LocalTlsTrustRegistry.rememberHostFingerprint(ip, st.port, id.fingerprintHex)
+                _status.update {
+                    it.copy(
+                        hostIp = ip,
+                        tlsFingerprint = id.fingerprintHex,
+                        shortTlsFingerprint = id.shortFingerprint
+                    )
+                }
+                nsdManager?.registerHostService(
+                    competitionName = audienceHolder.snapshot.value.competitionName,
+                    port = st.port,
+                    useHttps = true,
+                    tlsFingerprint = id.fingerprintHex
+                )
+            } else {
+                _status.update { it.copy(hostIp = ip) }
+            }
+        }
     }
 
-    private fun openSocket(preferredPort: Int): ServerSocket {
+    private fun openSocket(preferredPort: Int, tlsIdentity: LocalTlsIdentity?): ServerSocket {
+        val createFn: (Int) -> ServerSocket = { port ->
+            if (tlsIdentity != null) {
+                (tlsIdentity.serverSocketFactory.createServerSocket(port) as SSLServerSocket).apply {
+                    reuseAddress = true
+                    needClientAuth = false
+                    wantClientAuth = false
+                }
+            } else {
+                ServerSocket(port).apply { reuseAddress = true }
+            }
+        }
         for (p in preferredPort..(preferredPort + 10)) {
             try {
-                return ServerSocket(p).apply { reuseAddress = true }
+                return createFn(p)
             } catch (_: Exception) {
                 // try next port
             }
         }
-        return ServerSocket(0)
+        return createFn(0)
     }
 
     fun detectLocalIpAddress(): String? {
@@ -353,18 +506,28 @@ class LanSessionManager(
                 method == "GET" && path == "/" -> writeHtml(out, LanWebTemplates.portalHtml())
                 method == "GET" && path == "/tv" -> writeHtml(out, LanWebTemplates.tvDisplayHtml())
                 method == "GET" && path == "/team" -> writeHtml(out, LanWebTemplates.teamLeaderHtml())
+                method == "GET" && path == "/cert.crt" -> {
+                    val ip = _status.value.hostIp ?: "127.0.0.1"
+                    val pem = tlsCertManager.getOrCreateIdentity(ip).pemCertificate
+                    writeCertificatePem(out, pem)
+                }
                 method == "GET" && path == "/api/state" -> writeJson(out, 200, buildStateJson().toString())
                 method == "GET" && path == "/api/events" -> {
                     keepAliveSse = true
                     socket.soTimeout = 0
                     registerSseClient(socket, out)
                 }
-                method == "POST" && path == "/api/join" -> handleJoin(out, body)
+                method == "GET" && path == "/api/ws" -> {
+                    keepAliveSse = true
+                    socket.soTimeout = 0
+                    handleWebSocketUpgrade(socket, input, out, lines)
+                }
+                method == "POST" && path == "/api/join" -> handleJoin(out, body, socket.inetAddress?.hostAddress.orEmpty())
                 method == "POST" && path == "/api/team-leader/join" -> handleTeamLeaderJoin(out, body, socket.inetAddress?.hostAddress.orEmpty())
-                method == "POST" && path == "/api/buzz" -> handleBuzz(out, body)
-                method == "POST" && path == "/api/answer" -> handleAnswer(out, body)
+                method == "POST" && path == "/api/buzz" -> handleBuzz(out, body, socket.inetAddress?.hostAddress.orEmpty())
+                method == "POST" && path == "/api/answer" -> handleAnswer(out, body, socket.inetAddress?.hostAddress.orEmpty())
                 method == "POST" && path == "/api/committee/join" -> handleCommitteeJoin(out, body, socket.inetAddress?.hostAddress.orEmpty())
-                method == "POST" && path == "/api/committee/action" -> handleCommitteeAction(out, body)
+                method == "POST" && path == "/api/committee/action" -> handleCommitteeAction(out, body, socket.inetAddress?.hostAddress.orEmpty())
                 method == "OPTIONS" -> writeCorsPreflight(out)
                 else -> writeJson(out, 404, """{"error":"Not found"}""")
             }
@@ -396,23 +559,54 @@ class LanSessionManager(
         return sb.toString()
     }
 
-    private fun handleJoin(out: OutputStream, body: String) {
+    private fun constantTimeEquals(a: String, b: String): Boolean =
+        MessageDigest.isEqual(
+            a.lowercase().toByteArray(Charsets.UTF_8),
+            b.lowercase().toByteArray(Charsets.UTF_8)
+        )
+
+    private fun resolveRateLimitWaitSec(
+        map: java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>,
+        key: String,
+        now: Long
+    ): Long? {
+        val state = map[key] ?: return null
+        if (state.second <= now) return null
+        return ((state.second - now) / 1000L).coerceAtLeast(1L)
+    }
+
+    private fun handleJoin(out: OutputStream, body: String, clientIp: String = "") {
         val obj = runCatching { JSONObject(body) }.getOrNull()
         if (obj == null) {
             writeJson(out, 400, """{"error":"بيانات غير صالحة"}""")
             return
         }
+        val st = _status.value
+        if (!st.allowTeamJoin) {
+            writeJson(
+                out,
+                403,
+                """{"error":"أغلق المنظم استقبال انضمام الفرق بالرمز مؤقتاً — اطلب منه تفعيل (السماح بالانضمام)."}"""
+            )
+            return
+        }
+        val attemptKey = "${clientIp.ifBlank { "lan" }}:pin"
+        val now = System.currentTimeMillis()
+        resolveRateLimitWaitSec(pinAuthFailedAttempts, attemptKey, now)?.let { waitSec ->
+            writeJson(out, 429, """{"error":"محاولات خاطئة متكررة. يرجى الانتظار $waitSec ثانية قبل المحاولة مجدداً."}""")
+            return
+        }
         val pin = obj.optString("pin", "").trim()
         val teamId = obj.optInt("teamId", -1)
-        val deviceName = obj.optString("deviceName", "جهاز فريق").trim().ifBlank { "جهاز فريق" }
-        val st = _status.value
-        if (pin != st.pinCode) {
+        val deviceName = obj.optString("deviceName", "جهاز فريق").trim().take(60).ifBlank { "جهاز فريق" }
+        if (teamId <= 0 || pin.isBlank() || !constantTimeEquals(pin, st.pinCode)) {
+            registerFailure(pinAuthFailedAttempts, attemptKey, now)
             writeJson(out, 403, """{"error":"رمز الجلسة غير صحيح"}""")
             return
         }
+        pinAuthFailedAttempts.remove(attemptKey)
         val teamName = audienceHolder.snapshot.value.teams.firstOrNull { it.id == teamId }?.name
             ?: "فريق $teamId"
-        val now = System.currentTimeMillis()
         synchronized(stateLock) {
             _status.update { current ->
                 val filtered = current.connectedClients.filterNot { it.teamId == teamId && it.deviceName == deviceName }
@@ -430,12 +624,24 @@ class LanSessionManager(
         writeJson(out, 200, JSONObject().put("ok", true).put("teamName", teamName).toString())
     }
 
-    private fun isAuthorizedTeamClient(pin: String, leaderAuthProof: String): Boolean {
-        if (pin.isNotBlank() && pin == _status.value.pinCode) return true
+    private fun resolveTeamIdForLeader(account: TeamLeaderAccount): Int {
+        val snap = audienceHolder.snapshot.value
+        val matchedTeam = snap.teams.firstOrNull {
+            RoomSecurityCrypto.normalizeMemberName(it.name) == RoomSecurityCrypto.normalizeMemberName(account.teamName)
+        } ?: snap.teams.getOrNull((account.slot - 1).coerceAtLeast(0))
+        return matchedTeam?.id ?: account.slot
+    }
+
+    private fun isAuthorizedTeamClient(pin: String, leaderAuthProof: String, targetTeamId: Int): Boolean {
         if (leaderAuthProof.isNotBlank()) {
-            return teamLeaderAccounts.any {
-                it.isActive && it.passwordHash.equals(leaderAuthProof, ignoreCase = true)
+            return teamLeaderAccounts.any { account ->
+                account.isActive &&
+                    constantTimeEquals(account.passwordHash, leaderAuthProof) &&
+                    resolveTeamIdForLeader(account) == targetTeamId
             }
+        }
+        if (pin.isNotBlank() && constantTimeEquals(pin, _status.value.pinCode)) {
+            return true
         }
         return false
     }
@@ -487,7 +693,7 @@ class LanSessionManager(
         }
 
         val computedHash = RoomSecurityCrypto.hashPin(account.passwordSalt, password)
-        if (!computedHash.equals(account.passwordHash, ignoreCase = true)) {
+        if (!constantTimeEquals(computedHash, account.passwordHash)) {
             registerFailure(teamLeaderFailedAttempts, attemptKey, now)
             writeJson(out, 403, """{"error":"كلمة المرور غير صحيحة."}""")
             return
@@ -528,21 +734,28 @@ class LanSessionManager(
         writeJson(out, 200, res.toString())
     }
 
-    private fun handleBuzz(out: OutputStream, body: String) {
+    private fun handleBuzz(out: OutputStream, body: String, clientIp: String = "") {
         val obj = runCatching { JSONObject(body) }.getOrNull()
         if (obj == null) {
             writeJson(out, 400, """{"error":"بيانات غير صالحة"}""")
             return
         }
+        val attemptKey = "${clientIp.ifBlank { "lan" }}:pin"
+        val now = System.currentTimeMillis()
+        resolveRateLimitWaitSec(pinAuthFailedAttempts, attemptKey, now)?.let { waitSec ->
+            writeJson(out, 429, """{"error":"محاولات خاطئة متكررة. يرجى الانتظار $waitSec ثانية قبل المحاولة مجدداً."}""")
+            return
+        }
         val pin = obj.optString("pin", "").trim()
         val leaderAuthProof = obj.optString("leaderAuthProof", "").trim()
         val teamId = obj.optInt("teamId", -1)
-        if (!isAuthorizedTeamClient(pin, leaderAuthProof)) {
+        if (teamId <= 0 || !isAuthorizedTeamClient(pin, leaderAuthProof, teamId)) {
+            registerFailure(pinAuthFailedAttempts, attemptKey, now)
             writeJson(out, 403, """{"error":"رمز الجلسة أو صلاحية رئيس الفريق غير صالحة"}""")
             return
         }
+        pinAuthFailedAttempts.remove(attemptKey)
 
-        val now = System.currentTimeMillis()
         val teamName = audienceHolder.snapshot.value.teams.firstOrNull { it.id == teamId }?.name
             ?: teamLeaderAccounts.firstOrNull { it.slot == teamId }?.teamName?.ifBlank { null }
             ?: "فريق $teamId"
@@ -586,21 +799,29 @@ class LanSessionManager(
         writeJson(out, 200, JSONObject().put("ok", true).put("isFirst", isFirst).put("rank", rank).toString())
     }
 
-    private fun handleAnswer(out: OutputStream, body: String) {
+    private fun handleAnswer(out: OutputStream, body: String, clientIp: String = "") {
         val obj = runCatching { JSONObject(body) }.getOrNull()
         if (obj == null) {
             writeJson(out, 400, """{"error":"بيانات غير صالحة"}""")
             return
         }
+        val attemptKey = "${clientIp.ifBlank { "lan" }}:pin"
+        val now = System.currentTimeMillis()
+        resolveRateLimitWaitSec(pinAuthFailedAttempts, attemptKey, now)?.let { waitSec ->
+            writeJson(out, 429, """{"error":"محاولات خاطئة متكررة. يرجى الانتظار $waitSec ثانية قبل المحاولة مجدداً."}""")
+            return
+        }
         val pin = obj.optString("pin", "").trim()
         val leaderAuthProof = obj.optString("leaderAuthProof", "").trim()
         val teamId = obj.optInt("teamId", -1)
-        val answerText = obj.optString("answerText", "").trim()
+        val answerText = obj.optString("answerText", "").trim().take(400)
         val optionIndex = if (obj.isNull("optionIndex")) null else obj.optInt("optionIndex")
-        if (!isAuthorizedTeamClient(pin, leaderAuthProof)) {
+        if (teamId <= 0 || !isAuthorizedTeamClient(pin, leaderAuthProof, teamId)) {
+            registerFailure(pinAuthFailedAttempts, attemptKey, now)
             writeJson(out, 403, """{"error":"رمز الجلسة أو صلاحية رئيس الفريق غير صالحة"}""")
             return
         }
+        pinAuthFailedAttempts.remove(attemptKey)
         if (answerText.isBlank()) {
             writeJson(out, 400, """{"error":"نص الإجابة فارغ"}""")
             return
@@ -671,7 +892,7 @@ class LanSessionManager(
             return
         }
         val computed = RoomSecurityCrypto.hashPin(member.pinSalt, pin)
-        if (!computed.equals(member.pinHash, ignoreCase = true)) {
+        if (!constantTimeEquals(computed, member.pinHash)) {
             registerCommitteeFailure(attemptKey, now)
             writeJson(out, 403, """{"error":"رمز التحقق (PIN) غير صحيح"}""")
             return
@@ -712,7 +933,7 @@ class LanSessionManager(
         map[key] = nextCount to lockUntil
     }
 
-    private fun handleCommitteeAction(out: OutputStream, body: String) {
+    private fun handleCommitteeAction(out: OutputStream, body: String, clientIp: String = "") {
         val obj = runCatching { JSONObject(body) }.getOrNull()
         if (obj == null) {
             writeJson(out, 400, """{"error":"بيانات غير صالحة"}""")
@@ -721,9 +942,16 @@ class LanSessionManager(
         val memberId = obj.optString("memberId", "").trim()
         val pinProof = obj.optString("pinProof", "").trim()
         val typeStr = obj.optString("type", "").trim()
-        val targetTeamName = obj.optString("targetTeamName", "").trim()
+        val targetTeamName = obj.optString("targetTeamName", "").trim().take(80)
         val pointsDelta = obj.optInt("pointsDelta", 0).coerceIn(-500, 500)
-        val note = obj.optString("note", "").trim()
+        val note = obj.optString("note", "").trim().take(200)
+
+        val attemptKey = "${clientIp.ifBlank { "lan" }}:cm_action:$memberId"
+        val now = System.currentTimeMillis()
+        resolveRateLimitWaitSec(committeeFailedAttempts, attemptKey, now)?.let { waitSec ->
+            writeJson(out, 429, """{"error":"محاولات خاطئة متكررة. يرجى الانتظار $waitSec ثانية قبل المحاولة مجدداً."}""")
+            return
+        }
 
         val actionType = CommitteeActionType.fromCode(typeStr)
         if (actionType == null) {
@@ -731,12 +959,14 @@ class LanSessionManager(
             return
         }
         val member = localCommitteeMembers.firstOrNull { it.memberId == memberId }
-        if (member == null || !member.isActive || !member.pinHash.equals(pinProof, ignoreCase = true)) {
+        if (member == null || !member.isActive || !constantTimeEquals(member.pinHash, pinProof)) {
+            registerCommitteeFailure(attemptKey, now)
             writeJson(out, 403, """{"error":"تعذر التحقق من صلاحية العضو"}""")
             return
         }
+        committeeFailedAttempts.remove(attemptKey)
         if (!member.permissions.allows(actionType)) {
-            writeJson(out, 403, """{"error":"لا تملك صلاحية تنفيذ (${actionType.titleAr})"}""")
+            writeJson(out, 403, JSONObject().put("error", "لا تملك صلاحية تنفيذ (${actionType.titleAr})").toString())
             return
         }
         val action = CommitteeAction(
@@ -757,7 +987,7 @@ class LanSessionManager(
     }
 
     private fun registerSseClient(socket: Socket, out: OutputStream) {
-        if (sseClients.size >= 40) {
+        if (sseClients.size >= 32) {
             val oldest = sseClients.removeFirstOrNull()
             oldest?.close()
         }
@@ -774,24 +1004,163 @@ class LanSessionManager(
         sseClients += SseClient(socket, writer)
     }
 
+    private fun handleWebSocketUpgrade(
+        socket: Socket,
+        input: BufferedInputStream,
+        out: OutputStream,
+        headerLines: List<String>
+    ) {
+        val wsKey = headerLines.drop(1)
+            .firstOrNull { it.startsWith("Sec-WebSocket-Key:", ignoreCase = true) }
+            ?.substringAfter(':')
+            ?.trim()
+            .orEmpty()
+        val upgradeHeader = headerLines.drop(1)
+            .firstOrNull { it.startsWith("Upgrade:", ignoreCase = true) }
+            ?.substringAfter(':')
+            ?.trim()
+            .orEmpty()
+
+        if (!upgradeHeader.equals("websocket", ignoreCase = true) || wsKey.isBlank()) {
+            writeJson(out, 400, """{"error":"طلب WebSocket غير صالح"}""")
+            runCatching { socket.close() }
+            return
+        }
+
+        val sha1 = MessageDigest.getInstance("SHA-1")
+            .digest((wsKey + WS_MAGIC_GUID).toByteArray(Charsets.US_ASCII))
+        val acceptKey = LocalTlsCertificateManager.encodeBase64Pure(sha1)
+        val handshakeResponse = "HTTP/1.1 101 Switching Protocols\r\n" +
+            "Upgrade: websocket\r\n" +
+            "Connection: Upgrade\r\n" +
+            "Sec-WebSocket-Accept: $acceptKey\r\n\r\n"
+        out.write(handshakeResponse.toByteArray(Charsets.US_ASCII))
+        out.flush()
+
+        if (wsClients.size >= 32) {
+            val oldest = wsClients.removeFirstOrNull()
+            oldest?.close()
+        }
+        val client = WsClient(socket, out)
+        wsClients += client
+        if (!client.sendTextFrame(buildStateJson().toString())) {
+            wsClients.remove(client)
+            client.close()
+            return
+        }
+
+        try {
+            while (!socket.isClosed && _status.value.isRunning) {
+                val frame = readWebSocketFrame(input) ?: break
+                when (frame.opcode) {
+                    0x8 -> {
+                        // Close
+                        client.sendControlFrame(0x8, ByteArray(0))
+                        break
+                    }
+                    0x9 -> {
+                        // Ping -> Pong
+                        client.sendControlFrame(0xA, frame.payload)
+                    }
+                    else -> Unit
+                }
+            }
+        } catch (_: Exception) {
+            // disconnected
+        } finally {
+            wsClients.remove(client)
+            client.close()
+        }
+    }
+
+    private data class WsFrame(val opcode: Int, val payload: ByteArray)
+
+    private fun readWebSocketFrame(input: InputStream): WsFrame? {
+        val b0 = input.read()
+        if (b0 == -1) return null
+        val b1 = input.read()
+        if (b1 == -1) return null
+
+        val opcode = b0 and 0x0F
+        val masked = (b1 and 0x80) != 0
+        var length = (b1 and 0x7F).toLong()
+        if (length == 126L) {
+            val hi = input.read()
+            val lo = input.read()
+            if (hi == -1 || lo == -1) return null
+            length = ((hi shl 8) or lo).toLong()
+        } else if (length == 127L) {
+            var v = 0L
+            repeat(8) {
+                val b = input.read()
+                if (b == -1) return null
+                v = (v shl 8) or b.toLong()
+            }
+            length = v
+        }
+        if (length < 0 || length > 32_768L) {
+            throw EOFException("Frame too large")
+        }
+
+        val maskKey = if (masked) {
+            ByteArray(4).also { key ->
+                if (!readExactBytes(input, key)) return null
+            }
+        } else null
+
+        val payload = ByteArray(length.toInt())
+        if (payload.isNotEmpty() && !readExactBytes(input, payload)) return null
+        if (maskKey != null) {
+            for (i in payload.indices) {
+                payload[i] = (payload[i].toInt() xor maskKey[i % 4].toInt()).toByte()
+            }
+        }
+        return WsFrame(opcode = opcode, payload = payload)
+    }
+
+    private fun readExactBytes(input: InputStream, target: ByteArray): Boolean {
+        var read = 0
+        while (read < target.size) {
+            val r = input.read(target, read, target.size - read)
+            if (r == -1) return false
+            read += r
+        }
+        return true
+    }
+
     private fun broadcastSse() {
-        if (sseClients.isEmpty()) return
+        if (sseClients.isEmpty() && wsClients.isEmpty()) return
         // Non-blocking conflated signal so callers on Main thread NEVER perform socket I/O
         sseBroadcastSignal.trySend(Unit)
     }
 
-    private fun flushSseClients() {
-        if (sseClients.isEmpty()) return
-        val payload = "data: ${buildStateJson()}\n\n"
-        val dead = mutableListOf<SseClient>()
-        for (client in sseClients) {
-            if (!client.send(payload)) {
-                dead += client
+    private fun flushLiveClients() {
+        if (sseClients.isEmpty() && wsClients.isEmpty()) return
+        val stateJson = buildStateJson().toString()
+        if (sseClients.isNotEmpty()) {
+            val payload = "data: $stateJson\n\n"
+            val deadSse = mutableListOf<SseClient>()
+            for (client in sseClients) {
+                if (!client.send(payload)) {
+                    deadSse += client
+                }
+            }
+            if (deadSse.isNotEmpty()) {
+                deadSse.forEach { it.close() }
+                sseClients.removeAll(deadSse.toSet())
             }
         }
-        if (dead.isNotEmpty()) {
-            dead.forEach { it.close() }
-            sseClients.removeAll(dead.toSet())
+        if (wsClients.isNotEmpty()) {
+            val deadWs = mutableListOf<WsClient>()
+            for (client in wsClients) {
+                if (!client.sendTextFrame(stateJson)) {
+                    deadWs += client
+                }
+            }
+            if (deadWs.isNotEmpty()) {
+                deadWs.forEach { it.close() }
+                wsClients.removeAll(deadWs.toSet())
+            }
         }
     }
 
@@ -891,6 +1260,18 @@ class LanSessionManager(
         out.flush()
     }
 
+    private fun writeCertificatePem(out: OutputStream, pem: String) {
+        val bytes = pem.toByteArray(Charsets.UTF_8)
+        val headers = "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: application/x-x509-ca-cert\r\n" +
+            "Content-Disposition: attachment; filename=\"ramadanquiz_local.crt\"\r\n" +
+            "Content-Length: ${bytes.size}\r\n" +
+            "Connection: close\r\n\r\n"
+        out.write(headers.toByteArray(Charsets.US_ASCII))
+        out.write(bytes)
+        out.flush()
+    }
+
     private fun writeCorsPreflight(out: OutputStream) {
         val headers = "HTTP/1.1 204 No Content\r\n" +
             "Access-Control-Allow-Origin: *\r\n" +
@@ -901,7 +1282,7 @@ class LanSessionManager(
         out.flush()
     }
 
-    private fun generatePin(): String = Random.nextInt(1000, 9999).toString()
+    private fun generatePin(): String = RoomSecurityCrypto.generatePin(6)
 
     private class SseClient(
         private val socket: Socket,
@@ -918,5 +1299,49 @@ class LanSessionManager(
             runCatching { writer.close() }
             runCatching { socket.close() }
         }
+    }
+
+    private class WsClient(
+        private val socket: Socket,
+        private val out: OutputStream
+    ) {
+        fun sendTextFrame(text: String): Boolean =
+            sendControlFrame(0x1, text.toByteArray(Charsets.UTF_8))
+
+        @Synchronized
+        fun sendControlFrame(opcode: Int, payload: ByteArray): Boolean = runCatching {
+            val len = payload.size
+            val header = when {
+                len < 126 -> byteArrayOf((0x80 or opcode).toByte(), len.toByte())
+                len <= 0xFFFF -> byteArrayOf(
+                    (0x80 or opcode).toByte(),
+                    126.toByte(),
+                    ((len ushr 8) and 0xFF).toByte(),
+                    (len and 0xFF).toByte()
+                )
+                else -> byteArrayOf(
+                    (0x80 or opcode).toByte(),
+                    127.toByte(),
+                    0, 0, 0, 0,
+                    ((len ushr 24) and 0xFF).toByte(),
+                    ((len ushr 16) and 0xFF).toByte(),
+                    ((len ushr 8) and 0xFF).toByte(),
+                    (len and 0xFF).toByte()
+                )
+            }
+            out.write(header)
+            if (payload.isNotEmpty()) out.write(payload)
+            out.flush()
+            true
+        }.getOrDefault(false)
+
+        fun close() {
+            runCatching { out.close() }
+            runCatching { socket.close() }
+        }
+    }
+
+    companion object {
+        private const val WS_MAGIC_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
     }
 }

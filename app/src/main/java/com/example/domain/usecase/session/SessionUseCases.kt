@@ -2,14 +2,10 @@ package com.example.domain.usecase.session
 
 import com.example.domain.model.Day
 import com.example.domain.model.DayStatus
-import com.example.domain.model.ScoreEvent
-import com.example.domain.model.ScoreResult
 import com.example.domain.model.Section
 import com.example.domain.model.SessionAnswer
 import com.example.domain.repository.DayRepository
-import com.example.domain.repository.ScoreRepository
 import com.example.domain.repository.SessionRepository
-import com.example.domain.scoring.ScoreEngine
 import com.example.domain.scoring.ScoringRules
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -73,12 +69,6 @@ class UpdateSessionAxisUseCase(
     }
 }
 
-class SubmitAnswerUseCase(
-    private val scoreEngine: ScoreEngine
-) {
-    suspend operator fun invoke(event: ScoreEvent): ScoreResult = scoreEngine.apply(event)
-}
-
 class SubmitSessionAnswerUseCase(
     private val sessionRepository: SessionRepository
 ) {
@@ -121,17 +111,6 @@ class UndoLastAnswerUseCase(
 ) {
     suspend operator fun invoke(dayId: Int): Result<Int> = runCatching {
         sessionRepository.undoLastAnswer(dayId)
-    }
-}
-
-class UndoLastActionUseCase(
-    private val scoreRepository: ScoreRepository,
-    private val scoreEngine: ScoreEngine
-) {
-    suspend operator fun invoke(dayId: Int): ScoreResult {
-        val latest = scoreRepository.getLatestActiveTransaction(dayId)
-            ?: return ScoreResult.Failure("لا توجد حركات للتراجع عنها")
-        return scoreEngine.reverse(latest.id, "تراجع عن آخر حركة")
     }
 }
 

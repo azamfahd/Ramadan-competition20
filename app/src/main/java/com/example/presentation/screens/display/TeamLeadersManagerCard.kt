@@ -106,11 +106,11 @@ fun TeamLeadersManagerCard(
         if (cleanLeader.length < 2) {
             return "أدخل اسم رئيس الفريق (حرفين على الأقل)."
         }
-        if (existing == null && cleanPass.length < 4) {
-            return "كلمة المرور يجب أن تكون 4 أحرف أو أرقام على الأقل."
+        if (existing == null) {
+            RoomSecurityCrypto.validateTeamLeaderPassword(cleanPass)?.let { return it }
         }
-        if (existing != null && cleanPass.isNotBlank() && cleanPass.length < 4) {
-            return "كلمة المرور يجب أن تكون 4 أحرف أو أرقام على الأقل."
+        if (existing != null && cleanPass.isNotBlank()) {
+            RoomSecurityCrypto.validateTeamLeaderPassword(cleanPass)?.let { return it }
         }
 
         val salt: String
@@ -159,6 +159,7 @@ fun TeamLeadersManagerCard(
         if (!localBroadcastCode.isNullOrBlank()) appendLine("رمز البث المحلي: $localBroadcastCode")
         if (!localBaseUrl.isNullOrBlank()) appendLine("رابط البث المحلي: $localBaseUrl")
         appendLine("طريقة الدخول: ثبّت التطبيق ثم اختر تبويبة (رئيس الفريق) وأدخل الرمز والاسم وكلمة المرور.")
+        appendLine("⚠️ تنبيه: هذه البيانات والرابط خاصة بالقاعة فقط — يُمنع مشاركتها علناً.")
     }
 
     Card(
@@ -407,7 +408,7 @@ private fun TeamLeaderSlotEditor(
                 value = password,
                 onValueChange = { password = it.take(16); errorMsg = null },
                 label = {
-                    Text(if (savedAccount == null) "كلمة المرور" else "كلمة مرور جديدة (اختياري)")
+                    Text(if (savedAccount == null) "رمز الدخول (6 أرقام غير مكررة)" else "رمز دخول جديد (6 أرقام، اختياري)")
                 },
                 leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null) },
                 trailingIcon = {
@@ -422,7 +423,7 @@ private fun TeamLeaderSlotEditor(
                     }
                 },
                 visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 singleLine = true,
                 modifier = Modifier
                     .weight(1f)
@@ -430,7 +431,7 @@ private fun TeamLeaderSlotEditor(
             )
             OutlinedButton(
                 onClick = {
-                    password = RoomSecurityCrypto.generateLeaderPassword(6)
+                    password = RoomSecurityCrypto.generatePin(6)
                     showPassword = true
                     errorMsg = null
                 },
@@ -438,7 +439,7 @@ private fun TeamLeaderSlotEditor(
                     .height(56.dp)
                     .testTag("team_leader_slot_${slot}_generate_password_button")
             ) {
-                Icon(Icons.Filled.Refresh, contentDescription = "توليد كلمة مرور", modifier = Modifier.size(18.dp))
+                Icon(Icons.Filled.Refresh, contentDescription = "توليد رمز قوي", modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("توليد")
             }

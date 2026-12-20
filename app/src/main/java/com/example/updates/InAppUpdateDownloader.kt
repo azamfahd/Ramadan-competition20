@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.example.security.DeviceSignatureHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,21 +63,28 @@ object InAppUpdateDownloader {
     fun getDownloadedApk(context: Context, version: String): File? {
         val updatesDir = getUpdatesDir(context)
         val apkFile = File(updatesDir, "ramadan-quiz-$version.apk")
-        if (apkFile.exists() && apkFile.length() > 0) {
-            val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.packageManager.getPackageArchiveInfo(
-                    apkFile.absolutePath,
-                    PackageManager.PackageInfoFlags.of(0)
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
-            }
-            if (packageInfo != null && packageInfo.packageName == context.packageName) {
-                return apkFile
-            }
+        if (apkFile.exists() && apkFile.length() > 0 && isValidMatchingApk(context, apkFile)) {
+            return apkFile
         }
         return null
+    }
+
+    private fun isValidMatchingApk(context: Context, apkFile: File): Boolean {
+        val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageArchiveInfo(
+                apkFile.absolutePath,
+                PackageManager.PackageInfoFlags.of(0)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+        }
+        if (packageInfo == null || packageInfo.packageName != context.packageName) {
+            return false
+        }
+        val expectedCert = DeviceSignatureHelper.readAppSigningSha256(context)
+        val archiveCert = DeviceSignatureHelper.readApkArchiveSigningSha256(context, apkFile.absolutePath)
+        return expectedCert.isNotBlank() && expectedCert.equals(archiveCert, ignoreCase = true)
     }
 
     fun canInstallPackages(context: Context): Boolean {
@@ -197,20 +205,9 @@ object InAppUpdateDownloader {
                         throw IOException("فشل نقل ملف التحديث إلى مساره النهائي.")
                     }
 
-                    // Validate package integrity
-                    val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        appContext.packageManager.getPackageArchiveInfo(
-                            targetFile.absolutePath,
-                            PackageManager.PackageInfoFlags.of(0)
-                        )
-                    } else {
-                        @Suppress("DEPRECATION")
-                        appContext.packageManager.getPackageArchiveInfo(targetFile.absolutePath, 0)
-                    }
-
-                    if (packageInfo == null || packageInfo.packageName != appContext.packageName) {
+                    if (!isValidMatchingApk(appContext, targetFile)) {
                         targetFile.delete()
-                        throw IOException("حزمة التحديث المحملة غير صالحة أو لا تطابق معرف التطبيق الحالي.")
+                        throw IOException("حزمة التحديث المحملة غير صالحة أو لا تطابق التوقيع الرسمي للتطبيق.")
                     }
 
                     _downloadStatusFlow.value = InAppDownloadStatus.Downloaded(release.version, targetFile)
@@ -256,13 +253,16 @@ object InAppUpdateDownloader {
         var connection: HttpURLConnection? = null
 
         try {
-            while (redirects < maxRedirects) {
+            while (true) {
                 val urlObj = URL(currentUrl)
+                if (!urlObj.protocol.equals("https", ignoreCase = true)) {
+                    throw IOException("يلزم أن يكون رابط التحديث عبر اتصال مشفر HTTPS.")
+                }
                 val conn = (urlObj.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 15_000
                     readTimeout = 30_000
-                    instanceFollowRedirects = true
+                    instanceFollowRedirects = false
                     setRequestProperty("User-Agent", "RamadanQuiz-InAppUpdater")
                     setRequestProperty("Accept", "application/octet-stream, application/vnd.android.package-archive, */*")
                     setRequestProperty("Accept-Encoding", "identity")
@@ -275,10 +275,18 @@ object InAppUpdateDownloader {
                     code == HttpURLConnection.HTTP_SEE_OTHER ||
                     code == 307 || code == 308
                 ) {
+                    if (redirects >= maxRedirects) {
+                        conn.disconnect()
+                        throw IOException("تجاوز رابط التحديث الحد الأقصى لإعادة التوجيه.")
+                    }
                     val location = conn.getHeaderField("Location")
                     conn.disconnect()
                     if (!location.isNullOrBlank()) {
-                        currentUrl = location
+                        val resolved = URL(urlObj, location)
+                        if (!resolved.protocol.equals("https", ignoreCase = true)) {
+                            throw IOException("تم رفض إعادة توجيه غير مشفرة لملف التحديث.")
+                        }
+                        currentUrl = resolved.toString()
                         redirects++
                         continue
                     }
@@ -291,7 +299,7 @@ object InAppUpdateDownloader {
                 break
             }
 
-            val finalConn = connection ?: throw IOException("تعذر إنشاء اتصال بالخادم.")
+            val finalConn = connection
             val serverContentLength = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 finalConn.contentLengthLong
             } else {

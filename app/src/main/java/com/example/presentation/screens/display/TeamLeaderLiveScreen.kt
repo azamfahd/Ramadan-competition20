@@ -85,10 +85,10 @@ fun TeamLeaderLiveScreen(
     var isSending by remember { mutableStateOf(false) }
     var connectionLost by remember { mutableStateOf(false) }
 
-    LaunchedEffect(session.baseUrl) {
+    LaunchedEffect(session.baseUrl, session.tlsFingerprint) {
         val repo = clientRepo ?: return@LaunchedEffect
         while (isActive) {
-            val res = repo.fetchState(session.baseUrl)
+            val res = repo.fetchState(session.baseUrl, session.tlsFingerprint)
             val ok = res.isSuccess
             res.onSuccess {
                 snapshot = it
@@ -109,12 +109,13 @@ fun TeamLeaderLiveScreen(
                 baseUrl = session.baseUrl,
                 pin = session.hostPin,
                 teamId = session.teamId,
-                leaderAuthProof = session.authProof
+                leaderAuthProof = session.authProof,
+                tlsFingerprint = session.tlsFingerprint
             ).onSuccess { (isFirst, rank) ->
                 snackbarHostState.showSnackbar(
                     if (isFirst) "فريقك الأسرع! تم تسجيل الجرس" else "تم تسجيل الضغط في المركز #$rank"
                 )
-                repo.fetchState(session.baseUrl).onSuccess { snapshot = it }
+                repo.fetchState(session.baseUrl, session.tlsFingerprint).onSuccess { snapshot = it }
             }.onFailure { err ->
                 snackbarHostState.showSnackbar(ArabicErrorMapper.describeLanError(err))
             }
@@ -134,11 +135,12 @@ fun TeamLeaderLiveScreen(
                 teamId = session.teamId,
                 answerText = clean,
                 optionIndex = optionIndex,
-                leaderAuthProof = session.authProof
+                leaderAuthProof = session.authProof,
+                tlsFingerprint = session.tlsFingerprint
             ).onSuccess {
                 answerDraft = ""
                 snackbarHostState.showSnackbar("تم إرسال الإجابة للمدير: $clean")
-                repo.fetchState(session.baseUrl).onSuccess { snapshot = it }
+                repo.fetchState(session.baseUrl, session.tlsFingerprint).onSuccess { snapshot = it }
             }.onFailure { err ->
                 snackbarHostState.showSnackbar(ArabicErrorMapper.describeLanError(err))
             }
@@ -295,14 +297,14 @@ fun TeamLeaderLiveScreen(
 
                             if (!snap?.surahHint.isNullOrBlank()) {
                                 Text(
-                                    text = snap?.surahHint.orEmpty(),
+                                    text = snap.surahHint.orEmpty(),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.secondary
                                 )
                             }
                             if (!snap?.requiredLetter.isNullOrBlank()) {
                                 Text(
-                                    text = "الحرف المطلوب: ${snap?.requiredLetter}",
+                                    text = "الحرف المطلوب: ${snap.requiredLetter}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.tertiary
                                 )
@@ -356,7 +358,7 @@ fun TeamLeaderLiveScreen(
                             text = when {
                                 isWinner -> "فريقك الأسرع!"
                                 hasPressed -> "تم تسجيل ضغط فريقك"
-                                !snap?.buzzerWinnerName.isNullOrBlank() -> "ضغط الجرس (الأسبق: ${snap?.buzzerWinnerName})"
+                                !snap?.buzzerWinnerName.isNullOrBlank() -> "ضغط الجرس (الأسبق: ${snap.buzzerWinnerName})"
                                 else -> "اضغط جرس السرعة الآن!"
                             },
                             style = MaterialTheme.typography.titleMedium,
